@@ -1,0 +1,61 @@
+name: 'Slack PR Notify'
+description: 'Registra informações de pull requests e envia notificações configuráveis para um canal do Slack.'
+author: 'MarcosRBjunior'
+
+branding:
+  icon: 'bell'
+  color: 'purple'
+
+inputs:
+  slack-token:
+    description: 'Bot User OAuth Token do app do Slack (xoxb-...). Passe sempre via secret.'
+    required: false
+  slack-channel-id:
+    description: 'ID do canal do Slack que receberá a mensagem (ex.: C0123456789).'
+    required: false
+  github-token:
+    description: 'Token usado para consultar o PR pela API quando o evento não traz o PR (ex.: workflow_dispatch).'
+    required: false
+    default: ${{ github.token }}
+  github-api-url:
+    description: 'URL da API do GitHub. Use para GitHub Enterprise Server.'
+    required: false
+    default: ${{ github.api_url }}
+  title:
+    description: 'Título exibido no cabeçalho da mensagem.'
+    required: false
+    default: 'Atualização de Pull Request'
+  notify-on:
+    description: >-
+      Lista (vírgula ou espaço) de status que geram notificação:
+      opened, reopened, ready_for_review, closed, merged, approved,
+      changes_requested, commented, manual.
+    required: false
+    default: 'opened,reopened,ready_for_review,closed,merged,approved,changes_requested,manual'
+  include-drafts:
+    description: 'Notificar também PRs em rascunho.'
+    required: false
+    default: 'false'
+  pr-number:
+    description: 'Número do PR a notificar quando o evento não contém um PR (workflow_dispatch).'
+    required: false
+  dry-run:
+    description: 'Somente registra as informações e a mensagem no log, sem enviar ao Slack.'
+    required: false
+    default: 'false'
+  fail-on-error:
+    description: 'Falhar o job se o envio ao Slack falhar.'
+    required: false
+    default: 'true'
+
+outputs:
+  status:
+    description: 'Status resolvido do PR (ex.: opened, merged, approved). Vazio quando o evento é ignorado.'
+  message-ts:
+    description: 'Timestamp (ID) da mensagem criada no Slack.'
+  channel-id:
+    description: 'Canal em que a mensagem foi publicada.'
+
+runs:
+  using: 'node24'
+  main: 'dist/index.mjs'
