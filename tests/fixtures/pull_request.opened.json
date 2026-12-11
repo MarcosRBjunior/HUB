@@ -1,0 +1,17 @@
+{
+  "action": "opened",
+  "number": 42,
+  "pull_request": {
+    "id": 1234567890,
+    "number": 42,
+    "title": "Adiciona <validação> & testes",
+    "html_url": "https://github.com/octo-org/octo-repo/pull/42",
+    "draft": false,
+    "merged": false,
+    "user": { "login": "octocat", "html_url": "https://github.com/octocat" },
+    "base": { "ref": "main", "repo": { "full_name": "octo-org/octo-repo" } },
+    "head": { "ref": "feature/validacao", "repo": { "full_name": "octo-org/octo-repo" } }
+  },
+  "repository": { "full_name": "octo-org/octo-repo" },
+  "sender": { "login": "octocat" }
+}
