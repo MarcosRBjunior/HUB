@@ -1,0 +1,31 @@
+{
+  "name": "slack-pr-notify-action",
+  "version": "1.0.0",
+  "description": "GitHub Action customizável que notifica um canal do Slack sobre eventos de pull requests.",
+  "type": "module",
+  "private": true,
+  "main": "dist/index.mjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "eslint .",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:coverage": "node --test --experimental-test-coverage \"tests/**/*.test.js\"",
+    "check": "npm run lint && npm test && npm run build",
+    "local": "node scripts/run-local.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@actions/core": "^3.0.1",
+    "@actions/github": "^9.1.1",
+    "@slack/web-api": "^8.7.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
+  }
+}
