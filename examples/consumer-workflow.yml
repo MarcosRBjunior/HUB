@@ -1,0 +1,36 @@
+# Exemplo de uso em outro repositório.
+# Copie para .github/workflows/notify-slack.yml no projeto consumidor e configure:
+#   - Secret   SLACK_BOT_TOKEN  (Bot User OAuth Token, xoxb-...)
+#   - Variable SLACK_CHANNEL_ID (ex.: C0123456789)
+name: Notify Slack Channel on Pull Request Updates
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Número do pull request a notificar'
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  notify-slack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: MarcosRBjunior/HUB@v1
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-channel-id: ${{ vars.SLACK_CHANNEL_ID }}
+          pr-number: ${{ inputs.pr_number }}
+          title: 'Pull request no projeto X'
+          notify-on: 'opened,merged,approved,changes_requested'
+          # GitHub Enterprise Server: a URL padrão já vem de github.api_url.
+          # github-api-url: https://github.minhaempresa.com/api/v3

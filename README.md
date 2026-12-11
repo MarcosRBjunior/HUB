@@ -1,0 +1,151 @@
+# Slack PR Notify
+
+GitHub Action customizável que registra informações de pull requests e envia uma notificação para um canal do Slack sempre que um PR é aberto, fechado, mergeado, aprovado ou recebe pedido de alterações.
+
+- **Nível 1:** registra os dados do PR no log e no resumo do job.
+- **Nível 2:** publica uma mensagem no Slack com link para o PR (ID, título, autor e status).
+- **Nível 3:** inputs de configuração para qualquer projeto usar com seu próprio Slack e GitHub (inclusive GitHub Enterprise Server).
+
+A especificação técnica completa (requisitos, arquitetura, fluxos, backlog, riscos e decisões pendentes) está em [`docs/ESPECIFICACAO_TECNICA.md`](docs/ESPECIFICACAO_TECNICA.md).
+
+## Uso rápido
+
+### 1. Prepare o Slack
+
+1. Crie um app em <https://api.slack.com/apps> e adicione o escopo de bot `chat:write`.
+2. Instale o app no workspace e copie o **Bot User OAuth Token** (`xoxb-...`).
+3. No canal desejado, rode `/invite @nome-do-app` e copie o **ID do canal** (detalhes do canal → `C0123456789`).
+
+### 2. Configure o repositório
+
+Em *Settings → Secrets and variables → Actions*:
+
+| Tipo | Nome | Valor |
+| --- | --- | --- |
+| Secret | `SLACK_BOT_TOKEN` | `xoxb-...` |
+| Variable | `SLACK_CHANNEL_ID` | `C0123456789` |
+
+### 3. Adicione o workflow
+
+`.github/workflows/notify-slack.yml`:
+
+```yaml
+name: Notify Slack Channel on Pull Request Updates
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Número do pull request a notificar'
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  notify-slack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: MarcosRBjunior/HUB@v1
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-channel-id: ${{ vars.SLACK_CHANNEL_ID }}
+          pr-number: ${{ inputs.pr_number }}
+```
+
+Disparo manual de um PR específico:
+
+```bash
+gh workflow run notify-slack.yml -f pr_number=42
+```
+
+## Inputs
+
+| Input | Padrão | Descrição |
+| --- | --- | --- |
+| `slack-token` | – | Bot token (`xoxb-`). Sempre via secret. |
+| `slack-channel-id` | – | ID do canal (não o nome). |
+| `github-token` | `github.token` | Usado para buscar o PR no disparo manual. |
+| `github-api-url` | `github.api_url` | URL da API (GitHub Enterprise Server). |
+| `title` | `Atualização de Pull Request` | Cabeçalho da mensagem. |
+| `notify-on` | todos exceto `commented` | `opened, reopened, ready_for_review, closed, merged, approved, changes_requested, commented, manual` |
+| `include-drafts` | `false` | Notificar PRs em rascunho. |
+| `pr-number` | – | Obrigatório em `workflow_dispatch`. |
+| `dry-run` | `false` | Só registra no log, sem enviar. |
+| `fail-on-error` | `true` | Falhar o job se o Slack recusar o envio. |
+
+## Outputs
+
+| Output | Descrição |
+| --- | --- |
+| `status` | Status resolvido (`opened`, `merged`, `approved`…). Vazio se o evento foi ignorado. |
+| `message-ts` | ID da mensagem no Slack. |
+| `channel-id` | Canal onde a mensagem foi publicada. |
+
+## Status
+
+| Evento | Status |
+| --- | --- |
+| PR aberto / reaberto / pronto para revisão | `opened` / `reopened` / `ready_for_review` |
+| PR fechado com merge | `merged` |
+| PR fechado sem merge | `closed` |
+| Review aprovando | `approved` |
+| Review pedindo alterações | `changes_requested` |
+| `workflow_dispatch` | `manual` |
+
+PRs vindos de **fork** não recebem secrets no evento `pull_request`; nesse caso a Action registra as informações, emite um aviso e não falha.
+
+## Erros comuns
+
+| Mensagem | Causa | Solução |
+| --- | --- | --- |
+| O app do Slack não é membro do canal | App não convidado | `/invite @nome-do-app` no canal |
+| Canal não encontrado | ID errado ou canal privado sem o app | Confira o ID e convide o app |
+| Token do Slack inválido | Secret errado ou revogado | Gere novo token e atualize o secret |
+| `slack-channel-id` parece inválido | Foi usado `#nome` | Use o ID `C...` |
+
+## Desenvolvimento
+
+Requisitos: Node.js 22+ (o runner usa Node 24).
+
+```bash
+npm ci
+npm run check          # lint + testes + build
+npm run test:coverage  # testes com cobertura
+cp .env.example .env   # opcional
+npm run local          # executa dist/ com um payload de exemplo (dry-run por padrão)
+```
+
+O runner executa `dist/index.mjs`. Depois de alterar `src/`, rode `npm run build` e faça commit do `dist/`; o CI falha se o bundle estiver desatualizado.
+
+### Estrutura
+
+```
+action.yml            metadados da Action
+src/                  código-fonte (config, pull-request, message, slack, run, index)
+dist/                 bundle executado pelo GitHub
+tests/                testes e fixtures de eventos
+scripts/              build e execução local
+examples/             workflow para outros projetos
+docs/                 especificação técnica
+.github/workflows/    uso no próprio repositório e CI
+```
+
+### Publicar uma versão
+
+```bash
+git tag -a v1.0.0 -m "v1.0.0"
+git tag -fa v1 -m "v1"
+git push origin v1.0.0
+git push origin v1 --force
+```
+
+## Licença
+
+[MIT](LICENSE)
