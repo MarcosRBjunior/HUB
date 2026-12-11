@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:coverage
+      - run: npm run build
+
+      - name: Verify dist is up to date
+        run: |
+          if ! git diff --exit-code -- dist/; then
+            echo "::error::dist/ está desatualizado. Rode 'npm run build' e faça commit."
+            exit 1
+          fi
+
+  self-test:
+    runs-on: ubuntu-latest
+    needs: check
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run action in dry-run mode
+        uses: ./
+        with:
+          dry-run: true
