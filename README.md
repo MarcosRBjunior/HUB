@@ -16,6 +16,8 @@ A especificação técnica completa (requisitos, arquitetura, fluxos, backlog, r
 2. Instale o app no workspace e copie o **Bot User OAuth Token** (`xoxb-...`).
 3. No canal desejado, rode `/invite @nome-do-app` e copie o **ID do canal** (detalhes do canal → `C0123456789`).
 
+> **Onde fica o ID do canal:** no Slack, clique no nome do canal no topo da conversa, role a janela até o final e copie o código que começa com `C`. O ID não muda se o canal for renomeado.
+
 ### 2. Configure o repositório
 
 Em *Settings → Secrets and variables → Actions*:
