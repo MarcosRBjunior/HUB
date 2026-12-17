@@ -3,7 +3,7 @@
 GitHub Action customizável que registra informações de pull requests e envia uma notificação para um canal do Slack sempre que um PR é aberto, fechado, mergeado, aprovado ou recebe pedido de alterações.
 
 - **Nível 1:** registra os dados do PR no log e no resumo do job.
-- **Nível 2:** publica uma mensagem no Slack com link para o PR (ID, título, autor e status).
+- **Nível 2:** publica uma mensagem no Slack com link para o PR (número, título, autor e status). Os eventos seguintes do mesmo PR entram como respostas na thread dessa mensagem.
 - **Nível 3:** inputs de configuração para qualquer projeto usar com seu próprio Slack e GitHub (inclusive GitHub Enterprise Server).
 
 A especificação técnica completa (requisitos, arquitetura, fluxos, backlog, riscos e decisões pendentes) está em [`docs/ESPECIFICACAO_TECNICA.md`](docs/ESPECIFICACAO_TECNICA.md).
@@ -12,7 +12,29 @@ A especificação técnica completa (requisitos, arquitetura, fluxos, backlog, r
 
 ### 1. Prepare o Slack
 
-1. Crie um app em <https://api.slack.com/apps> e adicione o escopo de bot `chat:write`.
+1. Crie um app em <https://api.slack.com/apps> (**Create New App → Paste a manifest**) com este manifest:
+
+   ```yaml
+   display_information:
+     name: PR Notify
+     description: Notifica pull requests do GitHub
+   features:
+     bot_user:
+       display_name: PR Notify
+       always_online: false
+   oauth_config:
+     scopes:
+       bot:
+         - chat:write
+         - channels:history
+         - groups:history
+   settings:
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: false
+   ```
+
+   `chat:write` envia mensagens; `channels:history` / `groups:history` permitem achar a thread do PR em canais públicos / privados. Sem eles a Action continua funcionando, mas envia mensagens avulsas.
 2. Instale o app no workspace e copie o **Bot User OAuth Token** (`xoxb-...`).
 3. No canal desejado, rode `/invite @nome-do-app` e copie o **ID do canal** (detalhes do canal → `C0123456789`).
 
@@ -78,6 +100,7 @@ gh workflow run notify-slack.yml -f pr_number=42
 | `title` | `Atualização de Pull Request` | Cabeçalho da mensagem. |
 | `notify-on` | todos exceto `commented` | `opened, reopened, ready_for_review, closed, merged, approved, changes_requested, commented, manual` |
 | `include-drafts` | `false` | Notificar PRs em rascunho. |
+| `thread` | `true` | Agrupar os eventos de cada PR numa thread do Slack. |
 | `pr-number` | – | Obrigatório em `workflow_dispatch`. |
 | `dry-run` | `false` | Só registra no log, sem enviar. |
 | `fail-on-error` | `true` | Falhar o job se o Slack recusar o envio. |
@@ -89,6 +112,7 @@ gh workflow run notify-slack.yml -f pr_number=42
 | `status` | Status resolvido (`opened`, `merged`, `approved`…). Vazio se o evento foi ignorado. |
 | `message-ts` | ID da mensagem no Slack. |
 | `channel-id` | Canal onde a mensagem foi publicada. |
+| `thread-ts` | ID da mensagem principal (thread) do PR. |
 
 ## Status
 
@@ -101,6 +125,12 @@ gh workflow run notify-slack.yml -f pr_number=42
 | Review pedindo alterações | `changes_requested` |
 | `workflow_dispatch` | `manual` |
 
+## Threads
+
+A primeira notificação de um PR vira a mensagem principal no canal. Aprovações, pedidos de alteração e o merge entram como respostas na thread dessa mensagem, então o canal fica com uma mensagem por PR.
+
+A mensagem principal leva metadados (`repository` e `pr_number`) e é reencontrada pelo histórico do canal, sem banco de dados. Use `thread: false` para enviar sempre mensagens avulsas.
+
 PRs vindos de **fork** não recebem secrets no evento `pull_request`; nesse caso a Action registra as informações, emite um aviso e não falha.
 
 ## Erros comuns
@@ -111,6 +141,7 @@ PRs vindos de **fork** não recebem secrets no evento `pull_request`; nesse caso
 | Canal não encontrado | ID errado ou canal privado sem o app | Confira o ID e convide o app |
 | Token do Slack inválido | Secret errado ou revogado | Gere novo token e atualize o secret |
 | `slack-channel-id` parece inválido | Foi usado `#nome` | Use o ID `C...` |
+| Aviso pedindo `channels:history` | App sem escopo de histórico | Adicione o escopo em *OAuth & Permissions* e reinstale o app |
 
 ## Desenvolvimento
 
