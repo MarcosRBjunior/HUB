@@ -42,3 +42,8 @@ test('valida booleanos e pr-number', () => {
   assert.throws(() => readConfig(from({ ...base, 'pr-number': '-3' })), /inteiro positivo/);
   assert.equal(readConfig(from({ ...base, 'pr-number': '7' })).prNumber, 7);
 });
+
+test('thread ligado por padrão e pode ser desligado', () => {
+  assert.equal(readConfig(from(base)).thread, true);
+  assert.equal(readConfig(from({ ...base, thread: 'false' })).thread, false);
+});

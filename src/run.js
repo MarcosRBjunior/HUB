@@ -1,7 +1,7 @@
 import { readConfig } from './config.js';
 import { resolveStatus, toNotification } from './pull-request.js';
-import { buildMessage } from './message.js';
-import { postMessage } from './slack.js';
+import { buildMessage, buildReply } from './message.js';
+import { createSlackClient, findThreadTs, postMessage, threadMetadata } from './slack.js';
 
 /**
  * Orquestra a execução. Todas as dependências externas são injetadas
@@ -11,9 +11,9 @@ import { postMessage } from './slack.js';
  * @param {object} deps.core       subconjunto de @actions/core
  * @param {object} deps.context    contexto do GitHub (eventName, payload, repo, actor)
  * @param {(cfg: object) => Promise<object>} deps.fetchPullRequest  busca PR via API
- * @param {typeof postMessage} [deps.post]
+ * @param {(token: string) => object} [deps.createClient]  cria o cliente do Slack
  */
-export async function run({ core, context, fetchPullRequest, post = postMessage }) {
+export async function run({ core, context, fetchPullRequest, createClient = createSlackClient }) {
   let config;
   try {
     config = readConfig((name) => core.getInput(name));
@@ -105,12 +105,43 @@ export async function run({ core, context, fetchPullRequest, post = postMessage 
     return { outcome: 'missing-token' };
   }
 
+  const client = createClient(config.slackToken);
+  const channel = config.slackChannelId;
+  let threadTs;
+
+  if (config.thread) {
+    try {
+      const createdAt = Date.parse(notification.createdAt);
+      threadTs = await findThreadTs({
+        client,
+        channel,
+        repository: notification.repository,
+        number: notification.number,
+        oldest: Number.isNaN(createdAt) ? undefined : String(Math.floor(createdAt / 1000) - 60),
+      });
+    } catch (error) {
+      core.warning(`Não foi possível procurar a thread do PR: ${error.message} Enviando como nova mensagem.`);
+    }
+  }
+
   try {
-    const result = await post({ token: config.slackToken, channel: config.slackChannelId, message });
+    const result = threadTs
+      ? await postMessage({ client, channel, message: buildReply(notification), threadTs })
+      : await postMessage({
+          client,
+          channel,
+          message,
+          metadata: config.thread ? threadMetadata(notification.repository, notification.number) : undefined,
+        });
     core.setOutput('message-ts', result.ts);
     core.setOutput('channel-id', result.channel);
-    core.info(`Mensagem enviada ao canal ${result.channel} (ts ${result.ts}).`);
-    return { outcome: 'sent', result };
+    core.setOutput('thread-ts', threadTs || result.ts);
+    core.info(
+      threadTs
+        ? `Resposta enviada na thread ${threadTs} do canal ${result.channel} (ts ${result.ts}).`
+        : `Mensagem enviada ao canal ${result.channel} (ts ${result.ts}).`,
+    );
+    return { outcome: 'sent', result, threadTs };
   } catch (error) {
     const text = `Falha no envio ao Slack: ${error.message}`;
     if (config.failOnError) core.setFailed(text);

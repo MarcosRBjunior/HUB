@@ -36,6 +36,13 @@ inputs:
     description: 'Notificar também PRs em rascunho.'
     required: false
     default: 'false'
+  thread:
+    description: >-
+      Agrupar os eventos de cada PR numa thread do Slack: a primeira notificação vira a mensagem
+      principal e as seguintes entram como respostas. Requer o escopo channels:history
+      (ou groups:history em canal privado); sem ele, envia mensagens avulsas com um aviso.
+    required: false
+    default: 'true'
   pr-number:
     description: 'Número do PR a notificar quando o evento não contém um PR (workflow_dispatch).'
     required: false
@@ -55,6 +62,8 @@ outputs:
     description: 'Timestamp (ID) da mensagem criada no Slack.'
   channel-id:
     description: 'Canal em que a mensagem foi publicada.'
+  thread-ts:
+    description: 'Timestamp da mensagem principal (thread) do PR.'
 
 runs:
   using: 'node24'

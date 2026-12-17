@@ -31458,6 +31458,7 @@ function readConfig(getInput2) {
     title: (getInput2("title") || "").trim() || "Atualiza\xE7\xE3o de Pull Request",
     notifyOn,
     includeDrafts: parseBoolean(getInput2("include-drafts"), "include-drafts", false),
+    thread: parseBoolean(getInput2("thread"), "thread", true),
     prNumber: parsePrNumber(getInput2("pr-number")),
     dryRun,
     failOnError: parseBoolean(getInput2("fail-on-error"), "fail-on-error", true)
@@ -31507,6 +31508,7 @@ function toNotification(pr, { status, eventName, actor, repository, review }) {
     author: pr.user?.login,
     authorUrl: pr.user?.html_url,
     draft: Boolean(pr.draft),
+    createdAt: pr.created_at,
     baseRef: pr.base?.ref,
     headRef: pr.head?.ref,
     isFork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),
@@ -31543,7 +31545,7 @@ ${emoji} ${escapeSlack(n.statusLabel)}` },
     { type: "mrkdwn", text: `*Autor:*
 ${link(n.authorUrl, n.author)}` },
     { type: "mrkdwn", text: `*PR:*
-${link(n.url, `#${n.number}`)} (ID ${n.id})` },
+${link(n.url, `#${n.number}`)}` },
     { type: "mrkdwn", text: `*Branches:*
 \`${escapeSlack(n.headRef)}\` \u2192 \`${escapeSlack(n.baseRef)}\`` }
   ];
@@ -31580,9 +31582,24 @@ ${link(n.reviewUrl, n.reviewer)}` });
   ];
   return { text, blocks };
 }
+function buildReply(n) {
+  const emoji = STATUS_EMOJI[n.status] || ":bell:";
+  const by = n.reviewer ? ` por ${link(n.reviewUrl, n.reviewer)}` : n.actor ? ` por ${escapeSlack(n.actor)}` : "";
+  return {
+    text: escapeSlack(`${n.statusLabel}: ${n.repository}#${n.number} "${n.title}"`),
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `${emoji} *${escapeSlack(n.statusLabel)}*${by}` } },
+      {
+        type: "context",
+        elements: [{ type: "mrkdwn", text: `${link(n.url, `#${n.number}`)} \u2022 evento \`${escapeSlack(n.eventName)}\`` }]
+      }
+    ]
+  };
+}
 
 // src/slack.js
 var import_web_api = __toESM(require_dist4(), 1);
+var METADATA_EVENT_TYPE = "pr_notification";
 var FRIENDLY_ERRORS = Object.freeze({
   invalid_auth: 'Token do Slack inv\xE1lido. Verifique o secret informado em "slack-token".',
   not_authed: "Nenhum token do Slack foi enviado.",
@@ -31593,31 +31610,73 @@ var FRIENDLY_ERRORS = Object.freeze({
   ratelimited: "Limite de requisi\xE7\xF5es do Slack atingido."
 });
 var SlackError = class extends Error {
-  constructor(code, cause) {
-    super(FRIENDLY_ERRORS[code] || `Falha ao enviar mensagem ao Slack (${code}).`);
+  constructor(code, cause, message) {
+    super(message || FRIENDLY_ERRORS[code] || `Falha na chamada ao Slack (${code}).`);
     this.name = "SlackError";
     this.code = code;
     this.cause = cause;
   }
 };
-async function postMessage({ token, channel, message, client }) {
-  const slack = client || new import_web_api.WebClient(token, { retryConfig: { retries: 3 } });
+function errorCode(error2) {
+  return error2?.data?.error || error2?.code || "unknown_error";
+}
+function createSlackClient(token) {
+  return new import_web_api.WebClient(token, { retryConfig: { retries: 3 } });
+}
+function threadMetadata(repository, number) {
+  return {
+    event_type: METADATA_EVENT_TYPE,
+    event_payload: { repository, pr_number: number }
+  };
+}
+async function findThreadTs({ client, channel, repository, number, oldest, maxPages = 10 }) {
+  let cursor;
+  let found;
+  for (let page = 0; page < maxPages; page += 1) {
+    let response;
+    try {
+      response = await client.conversations.history({
+        channel,
+        oldest,
+        cursor,
+        limit: 200,
+        include_all_metadata: true
+      });
+    } catch (error2) {
+      const code = errorCode(error2);
+      const message = code === "missing_scope" ? 'O app do Slack n\xE3o tem o escopo "channels:history" (ou "groups:history" para canal privado), necess\xE1rio para responder na thread do PR.' : void 0;
+      throw new SlackError(code, error2, message);
+    }
+    for (const msg of response.messages || []) {
+      const meta = msg.metadata;
+      const isParent = !msg.thread_ts || msg.thread_ts === msg.ts;
+      if (isParent && meta?.event_type === METADATA_EVENT_TYPE && meta.event_payload?.repository === repository && Number(meta.event_payload?.pr_number) === number) {
+        found = msg.ts;
+      }
+    }
+    cursor = response.response_metadata?.next_cursor;
+    if (!cursor) break;
+  }
+  return found;
+}
+async function postMessage({ client, channel, message, threadTs, metadata }) {
   try {
-    const result = await slack.chat.postMessage({
+    const result = await client.chat.postMessage({
       channel,
       text: message.text,
       blocks: message.blocks,
-      unfurl_links: false
+      unfurl_links: false,
+      ...threadTs ? { thread_ts: threadTs } : {},
+      ...metadata ? { metadata } : {}
     });
     return { ts: result.ts, channel: result.channel };
   } catch (error2) {
-    const code = error2?.data?.error || error2?.code || "unknown_error";
-    throw new SlackError(code, error2);
+    throw new SlackError(errorCode(error2), error2);
   }
 }
 
 // src/run.js
-async function run({ core, context: context3, fetchPullRequest: fetchPullRequest2, post = postMessage }) {
+async function run({ core, context: context3, fetchPullRequest: fetchPullRequest2, createClient = createSlackClient }) {
   let config;
   try {
     config = readConfig((name) => core.getInput(name));
@@ -31689,12 +31748,37 @@ async function run({ core, context: context3, fetchPullRequest: fetchPullRequest
     core.setFailed(`Notifica\xE7\xE3o n\xE3o enviada: ${reason}`);
     return { outcome: "missing-token" };
   }
+  const client = createClient(config.slackToken);
+  const channel = config.slackChannelId;
+  let threadTs;
+  if (config.thread) {
+    try {
+      const createdAt = Date.parse(notification.createdAt);
+      threadTs = await findThreadTs({
+        client,
+        channel,
+        repository: notification.repository,
+        number: notification.number,
+        oldest: Number.isNaN(createdAt) ? void 0 : String(Math.floor(createdAt / 1e3) - 60)
+      });
+    } catch (error2) {
+      core.warning(`N\xE3o foi poss\xEDvel procurar a thread do PR: ${error2.message} Enviando como nova mensagem.`);
+    }
+  }
   try {
-    const result = await post({ token: config.slackToken, channel: config.slackChannelId, message });
+    const result = threadTs ? await postMessage({ client, channel, message: buildReply(notification), threadTs }) : await postMessage({
+      client,
+      channel,
+      message,
+      metadata: config.thread ? threadMetadata(notification.repository, notification.number) : void 0
+    });
     core.setOutput("message-ts", result.ts);
     core.setOutput("channel-id", result.channel);
-    core.info(`Mensagem enviada ao canal ${result.channel} (ts ${result.ts}).`);
-    return { outcome: "sent", result };
+    core.setOutput("thread-ts", threadTs || result.ts);
+    core.info(
+      threadTs ? `Resposta enviada na thread ${threadTs} do canal ${result.channel} (ts ${result.ts}).` : `Mensagem enviada ao canal ${result.channel} (ts ${result.ts}).`
+    );
+    return { outcome: "sent", result, threadTs };
   } catch (error2) {
     const text = `Falha no envio ao Slack: ${error2.message}`;
     if (config.failOnError) core.setFailed(text);

@@ -39,7 +39,7 @@ export function buildMessage(n, { title }) {
   const fields = [
     { type: 'mrkdwn', text: `*Status:*\n${emoji} ${escapeSlack(n.statusLabel)}` },
     { type: 'mrkdwn', text: `*Autor:*\n${link(n.authorUrl, n.author)}` },
-    { type: 'mrkdwn', text: `*PR:*\n${link(n.url, `#${n.number}`)} (ID ${n.id})` },
+    { type: 'mrkdwn', text: `*PR:*\n${link(n.url, `#${n.number}`)}` },
     { type: 'mrkdwn', text: `*Branches:*\n\`${escapeSlack(n.headRef)}\` → \`${escapeSlack(n.baseRef)}\`` },
   ];
 
@@ -78,4 +78,28 @@ export function buildMessage(n, { title }) {
   ];
 
   return { text, blocks };
+}
+
+/**
+ * Resposta compacta publicada dentro da thread do PR.
+ * @param {ReturnType<import('./pull-request.js').toNotification>} n
+ */
+export function buildReply(n) {
+  const emoji = STATUS_EMOJI[n.status] || ':bell:';
+  const by = n.reviewer
+    ? ` por ${link(n.reviewUrl, n.reviewer)}`
+    : n.actor
+      ? ` por ${escapeSlack(n.actor)}`
+      : '';
+
+  return {
+    text: escapeSlack(`${n.statusLabel}: ${n.repository}#${n.number} "${n.title}"`),
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `${emoji} *${escapeSlack(n.statusLabel)}*${by}` } },
+      {
+        type: 'context',
+        elements: [{ type: 'mrkdwn', text: `${link(n.url, `#${n.number}`)} • evento \`${escapeSlack(n.eventName)}\`` }],
+      },
+    ],
+  };
 }

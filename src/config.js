@@ -101,6 +101,7 @@ export function readConfig(getInput) {
     title: (getInput('title') || '').trim() || 'Atualização de Pull Request',
     notifyOn,
     includeDrafts: parseBoolean(getInput('include-drafts'), 'include-drafts', false),
+    thread: parseBoolean(getInput('thread'), 'thread', true),
     prNumber: parsePrNumber(getInput('pr-number')),
     dryRun,
     failOnError: parseBoolean(getInput('fail-on-error'), 'fail-on-error', true),
