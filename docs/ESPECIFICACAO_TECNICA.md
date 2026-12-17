@@ -7,7 +7,7 @@
 | Tech stack declarada | GitHub (GitHub Actions) |
 | Biblioteca declarada | Slack API |
 | Documento-fonte | PDF "PROJETO 12" (6 páginas) |
-| Versão deste documento | 1.1 (decisões D-01, D-06, D-08, D-09, D-10, D-12 e D-15 registradas) |
+| Versão deste documento | 1.2 (todas as decisões da seção 15 registradas) |
 
 > Convenção: tudo que **não** pode ser afirmado a partir do PDF está marcado como
 > `PENDÊNCIA / DECISÃO NECESSÁRIA` e detalhado na seção [15. Decisões necessárias](#15-decisões-necessárias).
@@ -989,6 +989,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-02 – Onde fica o `action.yml`
 
+> **Decidido (a):** Action na raiz; workflow em `.github/workflows/notify-slack.yml`.
+
 - **Dúvida:** o PDF manda criá-lo em `.github/workflows`.
 - **Por que importa:** ali ele seria lido como workflow, não como Action reutilizável (Nível 3).
 - **Opções:** (a) Action na raiz + workflow em `.github/workflows/notify-slack.yml`; (b) só workflow, sem Action.
@@ -996,11 +998,15 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-03 – Empacotamento (`npm install` + `node notify.js` × JavaScript action)
 
+> **Decidido:** JavaScript action (`node24`) com `dist/` commitado.
+
 - **Por que importa:** o formato do PDF não funciona em outros repositórios.
 - **Opções:** JavaScript action com `dist/` (A); composite (C); Docker (D) (ver 3.2).
 - **Recomendação / padrão adotado:** JavaScript action com `dist/` commitado. O arquivo `notify.js` do PDF corresponde aos módulos em `src/`.
 
 ### D-04 – Quais eventos notificar
+
+> **Decidido (b):** aberto, reaberto, pronto para revisão, merge, fechado sem merge, aprovado e alterações solicitadas; drafts e reviews só com comentário desligados por padrão.
 
 - **Dúvida:** o PDF cita aberto, fechado, aprovado e rejeitado. Não cita reabertura, draft, pronto para revisão, comentários de review nem novos commits.
 - **Opções:** (a) só os quatro do PDF; (b) os quatro + `reopened` + `ready_for_review`, drafts ignorados, comentários desligados; (c) tudo.
@@ -1008,6 +1014,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 - **Recomendação / padrão adotado:** (b), ajustável por `notify-on` e `include-drafts`.
 
 ### D-05 – Disparo manual
+
+> **Decidido (a):** `workflow_dispatch` com `pr_number`.
 
 - **Dúvida:** `gh workflow run notify-slack` não diz qual PR nem existe `workflow_dispatch` no YAML.
 - **Opções:** (a) `workflow_dispatch` com `pr_number`; (b) notificar todos os PRs abertos; (c) remover o requisito.
@@ -1022,6 +1030,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 - **Recomendação / padrão adotado:** (a). A mensagem mostra **número** (#42, usado pelas pessoas) **e** o `id` numérico, cobrindo as duas leituras. Confirmar se o `id` interno é desejado.
 
 ### D-07 – Autenticação no Slack
+
+> **Decidido (a):** Bot Token `xoxb-` com `chat.postMessage`. Webhook fica como evolução sob demanda.
 
 - **Dúvida:** "token do canal" não existe.
 - **Opções:** (a) Bot Token `xoxb-` + `chat.postMessage` (citado no PDF); (b) Incoming Webhook; (c) suportar os dois.
@@ -1057,6 +1067,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-11 – Formato, idioma e menções
 
+> **Decidido:** layout fixo em pt-BR com `title` configurável. Template e menções ficam como evolução.
+
 - **Dúvida:** o PDF lista os campos, mas não o layout, o idioma ou se deve mencionar pessoas.
 - **Opções:** layout fixo pt-BR (atual); template configurável; mapeamento GitHub → Slack para menções.
 - **Recomendação / padrão adotado:** layout fixo pt-BR com `title` configurável; template e menções como evolução.
@@ -1072,10 +1084,14 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-13 – Canal único × roteamento
 
+> **Decidido:** canal único por chamada da Action.
+
 - **Opções:** um canal por workflow (atual); canais por status ou branch.
 - **Recomendação:** canal único; quem precisar de roteamento pode chamar a Action duas vezes com filtros diferentes.
 
 ### D-14 – Política de falha
+
+> **Decidido:** `fail-on-error: true` por padrão; o workflow de notificação não deve ser check obrigatório.
 
 - **Dúvida:** falha no Slack deve bloquear o PR (check vermelho)?
 - **Opções:** falhar (atual, `fail-on-error: true`); só avisar.
@@ -1104,12 +1120,12 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 - PRs de fork tratados com aviso.
 - CI com lint, testes (cobertura > 90%), build, verificação do `dist/` e self-test.
 
-**Fora do MVP:** edição da mensagem principal, templates, menções, roteamento de canais, webhook, provedores fora do GitHub. A publicação no Marketplace foi decidida (D-12) e depende só da criação do release no GitHub.
+**Fora do MVP:** edição da mensagem principal, templates, menções, roteamento de canais, webhook, provedores fora do GitHub. A Action está publicada no GitHub Marketplace como "Slack PR Notify" (v1.1.0).
 
 **Arquitetura:** sem servidor, sem banco, sem frontend. Runner do GitHub Actions → Action → Slack Web API (+ GitHub REST no disparo manual).
 
 **Segurança:** token em secret e mascarado; permissões mínimas; sem `pull_request_target`; escape de conteúdo do usuário; dependências mínimas e monitoradas.
 
-**Decisões tomadas:** D-01 (c), D-06 (a), D-08 (a + b), D-09 (a), D-10 (b), D-12 (a), D-15 (MIT).
+**Decisões tomadas:** D-01 (c), D-02 (a), D-03 (JavaScript action), D-04 (b), D-05 (a), D-06 (a), D-07 (a), D-08 (a + b), D-09 (a), D-10 (b), D-11 (layout fixo pt-BR), D-12 (a), D-13 (canal único), D-14 (falhar por padrão), D-15 (MIT).
 
-**Pendências abertas:** D-02, D-03, D-04, D-05, D-07, D-11, D-13 e D-14 seguem o padrão adotado e aguardam apenas confirmação.
+**Pendências abertas:** nenhuma. Resta apenas o teste de aprovação de ponta a ponta, que depende de uma segunda conta no GitHub.
