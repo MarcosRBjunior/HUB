@@ -62,6 +62,7 @@ export function toNotification(pr, { status, eventName, actor, repository, revie
     author: pr.user?.login,
     authorUrl: pr.user?.html_url,
     draft: Boolean(pr.draft),
+    createdAt: pr.created_at,
     baseRef: pr.base?.ref,
     headRef: pr.head?.ref,
     isFork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),

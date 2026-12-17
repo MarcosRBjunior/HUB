@@ -7,10 +7,11 @@
 | Tech stack declarada | GitHub (GitHub Actions) |
 | Biblioteca declarada | Slack API |
 | Documento-fonte | PDF "PROJETO 12" (6 páginas) |
-| Versão deste documento | 1.0 |
+| Versão deste documento | 1.1 (decisões D-01, D-06, D-08, D-09, D-10, D-12 e D-15 registradas) |
 
 > Convenção: tudo que **não** pode ser afirmado a partir do PDF está marcado como
 > `PENDÊNCIA / DECISÃO NECESSÁRIA` e detalhado na seção [15. Decisões necessárias](#15-decisões-necessárias).
+> Itens já resolvidos pelo responsável do produto aparecem lá como **"Decidido"**.
 > Quando este documento adota um padrão provisório para destravar o desenvolvimento, isso é dito explicitamente
 > como **"padrão adotado"**, sempre reversível.
 
@@ -185,7 +186,7 @@ Formato: **Objetivo → Entrada → Processamento → Saída → Regras → Vali
 - **Processamento:** gerar texto de fallback + Block Kit (cabeçalho, título com link, campos Status/Autor/PR/Branches/Revisor, botão "Abrir pull request", contexto).
 - **Saída:** `{ text, blocks }`.
 - **Regras:** RN-02. Caracteres `&`, `<`, `>` escapados para não quebrar a formatação nem injetar menções.
-- **Critérios de aceite:** mensagem contém ID, título, autor, status e link; título com `<script>` aparece como texto.
+- **Critérios de aceite:** mensagem contém o número do PR (#N, o "ID" definido em D-06), título, autor, status e link; título com `<script>` aparece como texto.
 
 #### F5. Enviar mensagem ao Slack (M3, Nível 2)
 
@@ -233,12 +234,27 @@ Formato: **Objetivo → Entrada → Processamento → Saída → Regras → Vali
 - **Objetivo:** não quebrar CI de contribuições externas.
 - **Critérios de aceite:** PR de fork sem acesso ao secret gera **aviso** e o job passa; PR interno sem token **falha**.
 
+#### F11. Thread por PR (D-10)
+
+- **Objetivo:** reduzir ruído no canal agrupando todos os eventos de um PR numa única conversa.
+- **Entrada:** `Notification`, input `thread` (padrão `true`).
+- **Processamento:**
+  1. Consultar `conversations.history` do canal a partir da data de criação do PR (menos 60 s), com `include_all_metadata=true`, até 10 páginas de 200 mensagens.
+  2. Procurar a mensagem principal com metadados `event_type=pr_notification` e `event_payload = { repository, pr_number }`.
+  3. Encontrou: publicar resposta compacta (status + quem agiu + link) com `thread_ts`.
+  4. Não encontrou: publicar a mensagem completa como principal, gravando os metadados.
+- **Saída:** outputs `message-ts` e `thread-ts`.
+- **Regras:** a mensagem principal é a mais antiga encontrada; respostas de thread nunca são consideradas principais. O estado fica no próprio Slack: não há banco.
+- **Validações / degradação:** sem o escopo `channels:history` (ou `groups:history` em canal privado), a Action emite aviso e publica mensagem avulsa; o job não falha.
+- **Permissões:** escopos `chat:write` + `channels:history` (+ `groups:history` se o canal for privado).
+- **Critérios de aceite:** abrir, aprovar e fazer merge de um PR resulta em 1 mensagem no canal e 2 respostas na thread; com `thread: false`, 3 mensagens avulsas.
+
 ### 2.3 Casos de uso
 
 | UC | Ator | Descrição | Fluxo principal | Fluxos alternativos / exceções |
 | --- | --- | --- | --- | --- |
 | UC-01 | Autor do PR | Abrir PR e o time ser avisado | Abre PR → workflow dispara → log → Slack | A1: PR é draft → ignorado. E1: token inválido → job falha. E2: fork → aviso. |
-| UC-02 | Revisor | Aprovar / pedir alterações | Envia review → workflow → Slack com revisor | A1: review só com comentário → ignorado por padrão. |
+| UC-02 | Revisor | Aprovar / pedir alterações | Envia review → workflow → resposta na thread do PR com revisor | A1: review só com comentário → ignorado por padrão. |
 | UC-03 | Mantenedor | Fazer merge / fechar PR | Fecha PR → status `merged` ou `closed` → Slack | – |
 | UC-04 | Mantenedor | Reenviar notificação | `gh workflow run` com número → Slack | E1: número inexistente → erro. |
 | UC-05 | Admin de outro projeto | Adotar a Action | Cria app Slack → secret + variável → copia workflow de exemplo | E1: channel ID errado → falha na validação. |
@@ -326,7 +342,7 @@ flowchart TB
 
 Nada no PDF exige persistência: cada execução recebe o evento, envia a mensagem e termina. Criar banco adicionaria infraestrutura, custo e segredos sem requisito que justifique. Por isso **não há schema SQL**.
 
-Uma necessidade futura de persistência só surgiria se for decidido **atualizar a mesma mensagem** ou **responder em thread** a cada novo evento do mesmo PR (é preciso guardar o `ts` da primeira mensagem). Isso está registrado como `PENDÊNCIA / DECISÃO NECESSÁRIA` em D-10, com alternativas sem banco.
+A decisão D-10 (thread por PR) exige reencontrar a primeira mensagem de cada PR. Isso foi resolvido **sem banco**: a mensagem principal carrega *message metadata* do Slack (`event_type=pr_notification`, `repository`, `pr_number`) e é localizada via `conversations.history`. O próprio canal é a fonte da verdade.
 
 ### 4.2 Entidades em memória
 
@@ -341,6 +357,7 @@ Uma necessidade futura de persistência só surgiria se for decidido **atualizar
 | `title` | string | Não | `Atualização de Pull Request` (cortado em 150 chars no header) |
 | `notifyOn` | string[] | Não | subconjunto de `opened, reopened, ready_for_review, closed, merged, approved, changes_requested, commented, manual` |
 | `includeDrafts` | boolean | Não | `false` |
+| `thread` | boolean | Não | `true` |
 | `prNumber` | inteiro > 0 | Só no disparo manual | – |
 | `dryRun` | boolean | Não | `false` |
 | `failOnError` | boolean | Não | `true` |
@@ -355,16 +372,19 @@ Uma necessidade futura de persistência só surgiria se for decidido **atualizar
 | `actor` | string | `github.actor` |
 | `repository` | `owner/repo` | contexto |
 | `number` | inteiro | `pull_request.number` |
-| `id` | inteiro | `pull_request.id` |
+| `id` | inteiro | `pull_request.id` (só log; não aparece na mensagem, D-06) |
 | `title` | string | `pull_request.title` |
 | `url` | URL | `pull_request.html_url` |
 | `author`, `authorUrl` | string | `pull_request.user` |
 | `draft` | boolean | `pull_request.draft` |
+| `createdAt` | ISO 8601 | `pull_request.created_at` (limita a busca da thread) |
 | `baseRef`, `headRef` | string | branches |
 | `isFork` | boolean | `head.repo.full_name != base.repo.full_name` |
 | `reviewer`, `reviewUrl` | string? | `review.user`, `review.html_url` |
 
-**SlackMessage**: `{ text: string, blocks: Block[] }`.
+**SlackMessage**: `{ text: string, blocks: Block[] }`. Mensagem principal: layout completo + `metadata`. Resposta de thread: layout compacto + `thread_ts`.
+
+**ThreadMetadata** (gravado no Slack): `{ event_type: "pr_notification", event_payload: { repository: "owner/repo", pr_number: 42 } }`.
 
 **Integridade:** `Notification` só é criada com PR presente; `Config` é imutável após a validação.
 
@@ -379,6 +399,7 @@ erDiagram
   CONFIG ||--o{ NOTIFICATION : "filtra e formata"
   NOTIFICATION ||--|| SLACK_MESSAGE : "renderizada como"
   SLACK_MESSAGE }o--|| CANAL_SLACK : "publicada em"
+  SLACK_MESSAGE }o--o| SLACK_MESSAGE : "responde na thread de"
 ```
 
 ---
@@ -398,6 +419,7 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | `title` | Não | `Atualização de Pull Request` | – | Cabeçalho da mensagem. |
 | `notify-on` | Não | todos exceto `commented` | valores da lista | Filtro de status. |
 | `include-drafts` | Não | `false` | booleano | Notificar rascunhos. |
+| `thread` | Não | `true` | booleano | Agrupar eventos do PR numa thread (D-10). |
 | `pr-number` | Condicional | – | inteiro > 0 | Obrigatório em `workflow_dispatch`. |
 | `dry-run` | Não | `false` | booleano | Só registra (Nível 1). |
 | `fail-on-error` | Não | `true` | booleano | Falhar o job em erro de envio. |
@@ -409,12 +431,15 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | `status` | Status resolvido; vazio se o evento foi ignorado. |
 | `message-ts` | ID (`ts`) da mensagem no Slack. |
 | `channel-id` | Canal onde a mensagem foi publicada. |
+| `thread-ts` | `ts` da mensagem principal (thread) do PR. |
 
 ### 5.3 Resultados da execução
 
 | Situação | Resultado do job | Mensagem |
 | --- | --- | --- |
-| Enviado | sucesso | `Mensagem enviada ao canal … (ts …)` |
+| Enviado como mensagem principal | sucesso | `Mensagem enviada ao canal … (ts …)` |
+| Enviado na thread | sucesso | `Resposta enviada na thread … (ts …)` |
+| Sem escopo de histórico | sucesso com **aviso** | pede `channels:history`; envia mensagem avulsa |
 | Evento irrelevante / filtrado / draft | sucesso | "Nada a fazer" / "ignorada" |
 | `dry-run` | sucesso | mensagem completa no log |
 | Config inválida | **falha** | qual input e por quê |
@@ -434,13 +459,23 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | Resposta | 200 com objeto PR |
 | Erros | 401/403 (token/permissão), 404 (PR inexistente ou repositório privado sem acesso), 5xx |
 
+**Slack Web API: `conversations.history`** (busca da thread, D-10)
+
+| Item | Valor |
+| --- | --- |
+| Método / rota | `GET https://slack.com/api/conversations.history` |
+| Autenticação | `Bearer xoxb-…`, escopo `channels:history` (público) ou `groups:history` (privado) |
+| Parâmetros | `channel`, `oldest` (criação do PR − 60 s), `limit=200`, `cursor`, `include_all_metadata=true` |
+| Resposta | `{ ok, messages[], response_metadata.next_cursor }` |
+| Erros | `missing_scope` (vira aviso e mensagem avulsa), `not_in_channel`, `channel_not_found`, `ratelimited` |
+
 **Slack Web API: `chat.postMessage`**
 
 | Item | Valor |
 | --- | --- |
 | Método / rota | `POST https://slack.com/api/chat.postMessage` |
 | Autenticação | `Authorization: Bearer xoxb-…`, escopo `chat:write` |
-| Body | `{ channel, text, blocks, unfurl_links: false }` |
+| Body | `{ channel, text, blocks, unfurl_links: false, metadata? , thread_ts? }` |
 | Resposta | HTTP 200 com `{ ok: true, ts, channel }` |
 | Erros (`ok: false`) | `invalid_auth`, `not_authed`, `token_revoked`, `channel_not_found`, `not_in_channel`, `missing_scope`, `ratelimited` (HTTP 429 + `Retry-After`), `invalid_blocks` |
 
@@ -456,8 +491,9 @@ Não há telas web nem rotas de frontend. As interfaces com que pessoas interage
 
 - **Objetivo:** avisar o time sobre o PR com contexto suficiente para agir.
 - **Quem vê:** membros do canal configurado.
-- **Componentes:** header (título configurável) → título do PR com link → campos (Status com emoji, Autor, PR #número + ID, Branches, Revisor quando houver) → botão "Abrir pull request" → contexto (repositório, evento, ator, "rascunho").
-- **Ações:** abrir o PR, abrir perfil do autor, abrir a revisão.
+- **Componentes da mensagem principal:** header (título configurável) → título do PR com link → campos (Status com emoji, Autor, PR #número, Branches, Revisor quando houver) → botão "Abrir pull request" → contexto (repositório, evento, ator, "rascunho").
+- **Respostas na thread (D-10):** uma linha com emoji + status + quem agiu (revisor ou ator) e uma linha de contexto com link `#número` e evento.
+- **Ações:** abrir o PR, abrir perfil do autor, abrir a revisão, abrir a thread para ver o histórico do PR.
 - **Fallback:** campo `text` legível em notificações push e clientes sem Block Kit.
 - **Erro / vazio:** não se aplica (a mensagem só existe se o envio deu certo).
 
@@ -468,11 +504,14 @@ Exemplo do layout:
 │ Atualização de Pull Request                  │
 │ Adiciona validação de CPF          (link)    │
 │ Status: ✅ Aprovado     Autor: octocat        │
-│ PR: #42 (ID 1234567890) Branches: feat → main │
+│ PR: #42               Branches: feat → main   │
 │ Revisor: revisora                            │
 │ [ Abrir pull request ]                       │
 │ octo-org/octo-repo • evento pull_request_review • por revisora │
 └──────────────────────────────────────────────┘
+   └─ 2 respostas
+      ✅ Aprovado por revisora          (#42 • pull_request_review)
+      💜 Merge realizado por octocat    (#42 • pull_request)
 ```
 
 ### 6.2 Log e Job Summary no GitHub Actions
@@ -593,8 +632,26 @@ flowchart TD
 
 1. Revisor envia review → evento `pull_request_review.submitted`.
 2. Estado `approved` → status `approved`; `changes_requested` → `changes_requested`; `commented` → ignorado por padrão.
-3. Mensagem inclui o revisor e o link da revisão.
+3. A Action localiza a mensagem principal do PR e publica a resposta **na thread**, com o revisor e o link da revisão.
 4. Erros iguais ao fluxo 8.1.
+
+```mermaid
+sequenceDiagram
+  participant A as Action
+  participant S as Slack API
+  A->>S: conversations.history(oldest = criação do PR, include_all_metadata)
+  alt mensagem principal encontrada
+    S-->>A: ts da mensagem com metadata pr_notification
+    A->>S: chat.postMessage(thread_ts, resposta compacta)
+  else não encontrada
+    S-->>A: nenhuma correspondência
+    A->>S: chat.postMessage(mensagem completa + metadata)
+  else sem escopo de histórico
+    S-->>A: missing_scope
+    A->>A: aviso no log
+    A->>S: chat.postMessage(mensagem completa)
+  end
+```
 
 ### 8.4 Fechamento
 
@@ -622,7 +679,7 @@ Erro: 404 → "Não foi possível obter o PR #42"; sem número → "Informe o in
 
 ### 8.6 Adoção por outro projeto (Nível 3)
 
-1. Admin Slack cria app, adiciona escopo `chat:write`, instala no workspace e copia o Bot Token.
+1. Admin Slack cria app, adiciona escopos `chat:write` e `channels:history` (mais `groups:history` se o canal for privado), instala no workspace e copia o Bot Token.
 2. Convida o app no canal (`/invite @app`) e copia o ID do canal.
 3. Mantenedor cria secret `SLACK_BOT_TOKEN` e variável `SLACK_CHANNEL_ID`.
 4. Copia `examples/consumer-workflow.yml` e ajusta `title` / `notify-on`.
@@ -734,7 +791,7 @@ Formato pronto para Jira / Linear / GitHub Issues. IDs estáveis para referênci
 
 ### E7 – Evoluções (pós-MVP, dependem de decisão)
 
-- US-7.1 Thread/atualização da mesma mensagem por PR (**D-10**).
+- ~~US-7.1 Thread por PR (**D-10**)~~: **implementado** na v1.1.0 (F11).
 - US-7.2 Template de mensagem customizável e idioma (**D-11**).
 - US-7.3 Roteamento de canal por evento/branch (**D-13**).
 - US-7.4 Menção a usuários do Slack (mapa GitHub → Slack) (**D-11**).
@@ -757,7 +814,8 @@ Formato pronto para Jira / Linear / GitHub Issues. IDs estáveis para referênci
 | `dry-run`, `notify-on`, `include-drafts`, `fail-on-error` | Importante | Não pedidos, mas baixo custo e melhoram o reuso do Nível 3. Já implementados. |
 | CI + verificação de `dist/` | Importante | Garante que o que é consumido corresponde ao código. |
 | Publicação no Marketplace | Pode entrar depois | Não pedido; depende de D-12. |
-| Thread / atualização de mensagem | Melhoria futura, depende de decisão | Exige persistir `ts` (D-10). |
+| Thread por PR | **Essencial** (decidido em D-10) | Implementado na v1.1.0 sem banco, via metadados do Slack. |
+| Edição da mensagem principal a cada status | Melhoria futura | Opção (c) de D-10, não escolhida. |
 | Template e idioma customizáveis, menções | Melhoria futura, depende de decisão | D-11. |
 | Roteamento por canal | Melhoria futura, depende de decisão | D-13. |
 | Webhook em vez de bot token | Depende de decisão | D-07. |
@@ -855,6 +913,11 @@ Não há `frontend/`, `backend/`, `database/`, `infrastructure/` nem `docker-com
 11. Canal com `#nome` em vez de ID → falha de validação.
 12. Título com `<`, `>`, `&` é escapado.
 13. Token é registrado como secret (mascarado).
+14. Primeira notificação do PR grava metadados; a seguinte responde na thread certa (repositório e número batem).
+15. Histórico com várias páginas: a busca segue o cursor e fica com a mensagem mais antiga.
+16. Sem `channels:history`: aviso e mensagem avulsa, sem falhar o job.
+17. `thread: false` não consulta o histórico.
+18. A mensagem não exibe o ID interno do PR (D-06).
 
 Comandos: `npm test`, `npm run test:coverage`, `npm run local` (dry-run local com fixture).
 
@@ -894,6 +957,9 @@ Comandos: `npm test`, `npm run test:coverage`, `npm run local` (dry-run local co
 | Risco | Impacto | Prob. | Mitigação |
 | --- | --- | --- | --- |
 | App não convidado ao canal | Nenhuma mensagem | Alta na adoção | Erro traduzido com instrução `/invite`. |
+| Escopo `channels:history` ausente | Mensagens avulsas em vez de thread | Média | Aviso explícito no log; documentado no README. |
+| Thread não encontrada (PR antigo com muitas mensagens no canal após sua criação, além de 10 páginas) | Nova mensagem principal para o mesmo PR | Baixa | Busca limitada à data de criação do PR; limite de páginas ajustável no código. |
+| Dois eventos do mesmo PR quase simultâneos sem thread ainda criada | Duas mensagens principais | Baixa | `concurrency` por PR no workflow reduz; a busca sempre escolhe a mais antiga. |
 | Channel ID confundido com nome | Falha | Alta na adoção | Validação por regex com mensagem explicativa. |
 | GHES com versão antiga sem `node24` | Action não roda | Média | Documentar requisito; D-08. |
 | Rate limit do Slack em rajadas | Mensagem atrasada/perdida | Baixa | Retry do `@slack/web-api` respeitando `Retry-After`. |
@@ -912,6 +978,8 @@ Comandos: `npm test`, `npm run test:coverage`, `npm run local` (dry-run local co
 Cada item traz: **dúvida → por que importa → opções → impacto → recomendação**. Onde o código já adota um padrão, isso é indicado.
 
 ### D-01 – Como tratar "approved" e "rejected"
+
+> **Decidido (c):** aprovado = review `approved`; "rejeitado" = review `changes_requested` **e** fechado sem merge.
 
 - **Dúvida:** o PDF lista `approved` e `rejected` como tipos de `pull_request`, que não existem.
 - **Por que importa:** sem correção o workflow não dispara para aprovação/reprovação.
@@ -947,6 +1015,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-06 – Origem dos dados do PR e significado de "ID"
 
+> **Decidido (a):** dados vêm do evento; "ID" = número do PR (#N). O `id` interno não aparece mais na mensagem (fica só no log).
+
 - **Dúvida:** o PDF pede `GITHUB_PR_ID/TITLE/AUTHOR` como variáveis do repositório e não define "ID".
 - **Opções:** (a) ler do payload do evento; (b) variáveis fixas (incorreto).
 - **Recomendação / padrão adotado:** (a). A mensagem mostra **número** (#42, usado pelas pessoas) **e** o `id` numérico, cobrindo as duas leituras. Confirmar se o `id` interno é desejado.
@@ -960,6 +1030,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-08 – "Própria instância git"
 
+> **Decidido (a + b):** GitHub.com e GitHub Enterprise Server (`github-api-url`). Outros provedores fora de escopo.
+
 - **Dúvida:** significa repositório próprio, GitHub Enterprise Server, ou outros provedores (GitLab, Bitbucket)?
 - **Por que importa:** GitHub Actions só roda no GitHub (cloud ou GHES). Suportar GitLab exigiria outro produto (GitLab CI).
 - **Opções:** (a) qualquer repositório no GitHub.com; (b) + GHES via `github-api-url`; (c) outros provedores.
@@ -967,12 +1039,16 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-09 – PRs vindos de fork
 
+> **Decidido (a):** PRs de fork geram só aviso no log, sem mensagem no Slack.
+
 - **Por que importa:** sem secret, o envio falha; usar `pull_request_target` abre risco de segurança.
 - **Opções:** (a) aviso e sem Slack; (b) `pull_request_target` sem checkout do código do PR; (c) workflow em duas etapas (`workflow_run`).
 - **Impacto:** (a) seguro, mas contribuições externas não são anunciadas; (b) funciona, exige revisão de segurança cuidadosa; (c) seguro e completo, mais complexo.
 - **Recomendação / padrão adotado:** (a) no MVP. Se anunciar PRs externos for importante, (c).
 
 ### D-10 – Uma mensagem por evento × thread / atualização
+
+> **Decidido (b):** thread por PR. Implementado sem banco: metadados do Slack + `conversations.history` (F11). Exige o escopo `channels:history`.
 
 - **Por que importa:** volume de mensagens no canal.
 - **Opções:** (a) nova mensagem por evento; (b) primeira mensagem + respostas em thread; (c) editar a mensagem original.
@@ -986,6 +1062,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 - **Recomendação / padrão adotado:** layout fixo pt-BR com `title` configurável; template e menções como evolução.
 
 ### D-12 – Distribuição e versionamento
+
+> **Decidido (a):** HUB dedicado a esta Action, publicável no GitHub Marketplace com o nome "Slack PR Notify" (livre na verificação feita).
 
 - **Dúvida:** a Action será pública no Marketplace? O repositório `HUB` conterá só esta Action ou vários projetos?
 - **Por que importa:** o Marketplace exige `action.yml` na raiz e um repositório por Action; o nome "HUB" sugere repositório agregador.
@@ -1005,6 +1083,8 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 ### D-15 – Licença
 
+> **Decidido:** MIT.
+
 - **Dúvida:** o PDF não define.
 - **Padrão adotado:** MIT (comum para Actions públicas). Confirmar.
 
@@ -1018,16 +1098,18 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 
 - Eventos: aberto, reaberto, pronto para revisão, merge, fechado sem merge, aprovado, alterações solicitadas, disparo manual.
 - Nível 1: log agrupado + Job Summary + `dry-run`.
-- Nível 2: `chat.postMessage` com Block Kit, escape, retry e erros traduzidos.
-- Nível 3: inputs `slack-token`, `slack-channel-id`, `github-token`, `github-api-url`, `title`, `notify-on`, `include-drafts`, `pr-number`, `dry-run`, `fail-on-error`; outputs `status`, `message-ts`, `channel-id`.
+- Nível 2: `chat.postMessage` com Block Kit, escape, retry e erros traduzidos; eventos de cada PR agrupados numa thread.
+- Nível 3: inputs `slack-token`, `slack-channel-id`, `github-token`, `github-api-url`, `title`, `notify-on`, `include-drafts`, `thread`, `pr-number`, `dry-run`, `fail-on-error`; outputs `status`, `message-ts`, `channel-id`, `thread-ts`.
 - Disparo manual por `workflow_dispatch` com `pr_number`.
 - PRs de fork tratados com aviso.
 - CI com lint, testes (cobertura > 90%), build, verificação do `dist/` e self-test.
 
-**Fora do MVP:** threads/edição de mensagem, templates, menções, roteamento de canais, webhook, Marketplace, provedores fora do GitHub.
+**Fora do MVP:** edição da mensagem principal, templates, menções, roteamento de canais, webhook, provedores fora do GitHub. A publicação no Marketplace foi decidida (D-12) e depende só da criação do release no GitHub.
 
 **Arquitetura:** sem servidor, sem banco, sem frontend. Runner do GitHub Actions → Action → Slack Web API (+ GitHub REST no disparo manual).
 
 **Segurança:** token em secret e mascarado; permissões mínimas; sem `pull_request_target`; escape de conteúdo do usuário; dependências mínimas e monitoradas.
 
-**Pendências abertas para o responsável pelo produto:** D-01 (significado de "rejeitado"), D-06 (qual "ID"), D-08 (alcance de "instância git"), D-09 (anunciar PRs de fork?), D-10 (threads), D-12 (Marketplace / papel do repositório HUB), D-15 (licença). As demais já têm padrão adotado e só precisam de confirmação.
+**Decisões tomadas:** D-01 (c), D-06 (a), D-08 (a + b), D-09 (a), D-10 (b), D-12 (a), D-15 (MIT).
+
+**Pendências abertas:** D-02, D-03, D-04, D-05, D-07, D-11, D-13 e D-14 seguem o padrão adotado e aguardam apenas confirmação.

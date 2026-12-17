@@ -34,3 +34,32 @@ export function context(eventName, payload) {
     repo: { owner: 'octo-org', repo: 'octo-repo' },
   };
 }
+
+/** Cliente do Slack falso: registra chamadas e devolve respostas configuráveis. */
+export function fakeSlack({ history = [], historyError, postError, pages } = {}) {
+  const calls = { posts: [], history: [] };
+  const client = {
+    chat: {
+      postMessage: async (args) => {
+        calls.posts.push(args);
+        if (postError) throw postError;
+        return { ok: true, ts: `1700000000.000${calls.posts.length}`, channel: args.channel };
+      },
+    },
+    conversations: {
+      history: async (args) => {
+        calls.history.push(args);
+        if (historyError) throw historyError;
+        if (pages) return pages[calls.history.length - 1];
+        return { messages: history, response_metadata: {} };
+      },
+    },
+  };
+  return { calls, client };
+}
+
+export function slackApiError(code) {
+  const error = new Error(code);
+  error.data = { error: code };
+  return error;
+}

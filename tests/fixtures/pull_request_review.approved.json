@@ -3,7 +3,9 @@
   "review": {
     "state": "approved",
     "html_url": "https://github.com/octo-org/octo-repo/pull/42#pullrequestreview-1",
-    "user": { "login": "revisora" }
+    "user": {
+      "login": "revisora"
+    }
   },
   "pull_request": {
     "id": 1234567890,
@@ -11,10 +13,28 @@
     "title": "Adiciona validação",
     "html_url": "https://github.com/octo-org/octo-repo/pull/42",
     "draft": false,
-    "user": { "login": "octocat", "html_url": "https://github.com/octocat" },
-    "base": { "ref": "main", "repo": { "full_name": "octo-org/octo-repo" } },
-    "head": { "ref": "feature/validacao", "repo": { "full_name": "octo-org/octo-repo" } }
+    "created_at": "2026-12-10T12:00:00Z",
+    "user": {
+      "login": "octocat",
+      "html_url": "https://github.com/octocat"
+    },
+    "base": {
+      "ref": "main",
+      "repo": {
+        "full_name": "octo-org/octo-repo"
+      }
+    },
+    "head": {
+      "ref": "feature/validacao",
+      "repo": {
+        "full_name": "octo-org/octo-repo"
+      }
+    }
   },
-  "repository": { "full_name": "octo-org/octo-repo" },
-  "sender": { "login": "revisora" }
+  "repository": {
+    "full_name": "octo-org/octo-repo"
+  },
+  "sender": {
+    "login": "revisora"
+  }
 }
