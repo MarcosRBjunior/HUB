@@ -1,0 +1,32 @@
+name: Lembrete de PRs aguardando revisão
+
+on:
+  schedule:
+    # Dias úteis às 12:00 UTC (09:00 em Brasília).
+    - cron: '0 12 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      stale_days:
+        description: 'Idade mínima do PR, em dias'
+        required: false
+        default: '2'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  reminder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Send reminder
+        uses: ./
+        with:
+          mode: stale-reminder
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-channel-id: ${{ vars.SLACK_CHANNEL_ID }}
+          stale-days: ${{ inputs.stale_days || '2' }}
+          dry-run: ${{ secrets.SLACK_BOT_TOKEN == '' }}

@@ -86,6 +86,23 @@ export async function findThreadTs({ client, channel, repository, number, oldest
 }
 
 /**
+ * Reescreve uma mensagem existente (usado para manter o status atual na mensagem principal).
+ */
+export async function updateMessage({ client, channel, ts, message, metadata }) {
+  try {
+    await client.chat.update({
+      channel,
+      ts,
+      text: message.text,
+      blocks: message.blocks,
+      ...(metadata ? { metadata } : {}),
+    });
+  } catch (error) {
+    throw new SlackError(errorCode(error), error);
+  }
+}
+
+/**
  * @param {{ client: object, channel: string, message: { text: string, blocks: object[] }, threadTs?: string, metadata?: object }} params
  */
 export async function postMessage({ client, channel, message, threadTs, metadata }) {

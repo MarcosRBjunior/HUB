@@ -6,7 +6,7 @@ name: Notify Slack Channel on Pull Request Updates
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, closed]
+    types: [opened, reopened, ready_for_review, review_requested, closed]
   pull_request_review:
     types: [submitted]
   workflow_dispatch:

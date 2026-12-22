@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findThreadTs, postMessage, SlackError, threadMetadata, METADATA_EVENT_TYPE } from '../src/slack.js';
+import { findThreadTs, postMessage, SlackError, threadMetadata, updateMessage, METADATA_EVENT_TYPE } from '../src/slack.js';
 import { fakeSlack, slackApiError } from './helpers.js';
 
 const message = { text: 't', blocks: [] };
@@ -76,4 +76,14 @@ test('findThreadTs devolve undefined quando não há thread', async () => {
 test('findThreadTs explica escopo faltante', async () => {
   const { client } = fakeSlack({ historyError: slackApiError('missing_scope') });
   await assert.rejects(findThreadTs({ client, channel: 'C1', repository: 'o/r', number: 1 }), /channels:history/);
+});
+
+test('updateMessage reescreve a mensagem e traduz erros', async () => {
+  const { client, calls } = fakeSlack();
+  await updateMessage({ client, channel: 'C1', ts: '1.2', message, metadata: threadMetadata('o/r', 1) });
+  assert.equal(calls.updates[0].ts, '1.2');
+  assert.equal(calls.updates[0].metadata.event_payload.pr_number, 1);
+
+  const failing = fakeSlack({ updateError: slackApiError('message_not_found') });
+  await assert.rejects(updateMessage({ client: failing.client, channel: 'C1', ts: '1.2', message }), SlackError);
 });

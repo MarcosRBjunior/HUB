@@ -31383,6 +31383,7 @@ var SUPPORTED_EVENTS = Object.freeze([
   "opened",
   "reopened",
   "ready_for_review",
+  "review_requested",
   "closed",
   "merged",
   "approved",
@@ -31394,12 +31395,14 @@ var DEFAULT_NOTIFY_ON = Object.freeze([
   "opened",
   "reopened",
   "ready_for_review",
+  "review_requested",
   "closed",
   "merged",
   "approved",
   "changes_requested",
   "manual"
 ]);
+var MODES = Object.freeze(["notify", "stale-reminder"]);
 var SLACK_CHANNEL_ID = /^[CGD][A-Z0-9]{6,}$/;
 var ConfigError = class extends Error {
   constructor(message) {
@@ -31417,6 +31420,14 @@ function parseBoolean(value, name, fallback) {
 function parseList(value) {
   return (value || "").split(/[\s,]+/).map((item) => item.trim().toLowerCase()).filter(Boolean);
 }
+function parseNonNegativeInt(value, name, fallback) {
+  if (!value || value.trim() === "") return fallback;
+  const parsed = Number(value.trim());
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new ConfigError(`Input "${name}" deve ser um inteiro maior ou igual a zero (recebido: "${value}").`);
+  }
+  return parsed;
+}
 function parsePrNumber(value) {
   if (!value || value.trim() === "") return void 0;
   const parsed = Number(value.trim());
@@ -31426,6 +31437,10 @@ function parsePrNumber(value) {
   return parsed;
 }
 function readConfig(getInput2) {
+  const mode = (getInput2("mode") || "").trim().toLowerCase() || "notify";
+  if (!MODES.includes(mode)) {
+    throw new ConfigError(`Input "mode" deve ser ${MODES.join(" ou ")} (recebido: "${mode}").`);
+  }
   const dryRun = parseBoolean(getInput2("dry-run"), "dry-run", false);
   const slackToken = (getInput2("slack-token") || "").trim();
   const slackChannelId = (getInput2("slack-channel-id") || "").trim();
@@ -31451,6 +31466,7 @@ function readConfig(getInput2) {
     }
   }
   return {
+    mode,
     slackToken,
     slackChannelId,
     githubToken: (getInput2("github-token") || "").trim(),
@@ -31459,61 +31475,12 @@ function readConfig(getInput2) {
     notifyOn,
     includeDrafts: parseBoolean(getInput2("include-drafts"), "include-drafts", false),
     thread: parseBoolean(getInput2("thread"), "thread", true),
+    updateParent: parseBoolean(getInput2("update-parent"), "update-parent", true),
+    staleDays: parseNonNegativeInt(getInput2("stale-days"), "stale-days", 2),
+    reminderWhenEmpty: parseBoolean(getInput2("reminder-when-empty"), "reminder-when-empty", false),
     prNumber: parsePrNumber(getInput2("pr-number")),
     dryRun,
     failOnError: parseBoolean(getInput2("fail-on-error"), "fail-on-error", true)
-  };
-}
-
-// src/pull-request.js
-var STATUS_LABELS = Object.freeze({
-  opened: "Aberto",
-  reopened: "Reaberto",
-  ready_for_review: "Pronto para revis\xE3o",
-  closed: "Fechado sem merge",
-  merged: "Merge realizado",
-  approved: "Aprovado",
-  changes_requested: "Altera\xE7\xF5es solicitadas",
-  commented: "Revis\xE3o com coment\xE1rios",
-  manual: "Notifica\xE7\xE3o manual"
-});
-function resolveStatus(eventName, payload) {
-  const action = payload?.action;
-  if (eventName === "pull_request" || eventName === "pull_request_target") {
-    if (action === "closed") return payload.pull_request?.merged ? "merged" : "closed";
-    if (["opened", "reopened", "ready_for_review"].includes(action)) return action;
-    return void 0;
-  }
-  if (eventName === "pull_request_review") {
-    if (action !== "submitted") return void 0;
-    const state = String(payload.review?.state || "").toLowerCase();
-    if (["approved", "changes_requested", "commented"].includes(state)) return state;
-    return void 0;
-  }
-  if (eventName === "workflow_dispatch") return "manual";
-  return void 0;
-}
-function toNotification(pr, { status, eventName, actor, repository, review }) {
-  if (!pr) throw new Error("Pull request ausente no contexto do evento.");
-  return {
-    status,
-    statusLabel: STATUS_LABELS[status] || status,
-    eventName,
-    actor: actor || void 0,
-    repository: repository || pr.base?.repo?.full_name,
-    number: pr.number,
-    id: pr.id,
-    title: pr.title,
-    url: pr.html_url,
-    author: pr.user?.login,
-    authorUrl: pr.user?.html_url,
-    draft: Boolean(pr.draft),
-    createdAt: pr.created_at,
-    baseRef: pr.base?.ref,
-    headRef: pr.head?.ref,
-    isFork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),
-    reviewer: review?.user?.login,
-    reviewUrl: review?.html_url
   };
 }
 
@@ -31522,6 +31489,7 @@ var STATUS_EMOJI = Object.freeze({
   opened: ":large_green_circle:",
   reopened: ":arrows_counterclockwise:",
   ready_for_review: ":eyes:",
+  review_requested: ":mag:",
   closed: ":red_circle:",
   merged: ":purple_heart:",
   approved: ":white_check_mark:",
@@ -31552,6 +31520,10 @@ ${link(n.url, `#${n.number}`)}` },
   if (n.reviewer) {
     fields.push({ type: "mrkdwn", text: `*Revisor:*
 ${link(n.reviewUrl, n.reviewer)}` });
+  }
+  if (n.requestedReviewer) {
+    fields.push({ type: "mrkdwn", text: `*Revis\xE3o solicitada a:*
+${escapeSlack(n.requestedReviewer)}` });
   }
   const blocks = [
     { type: "header", text: { type: "plain_text", text: title.slice(0, 150), emoji: true } },
@@ -31584,15 +31556,45 @@ ${link(n.reviewUrl, n.reviewer)}` });
 }
 function buildReply(n) {
   const emoji = STATUS_EMOJI[n.status] || ":bell:";
+  const target = n.requestedReviewer ? ` a ${escapeSlack(n.requestedReviewer)}` : "";
   const by = n.reviewer ? ` por ${link(n.reviewUrl, n.reviewer)}` : n.actor ? ` por ${escapeSlack(n.actor)}` : "";
   return {
     text: escapeSlack(`${n.statusLabel}: ${n.repository}#${n.number} "${n.title}"`),
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `${emoji} *${escapeSlack(n.statusLabel)}*${by}` } },
+      { type: "section", text: { type: "mrkdwn", text: `${emoji} *${escapeSlack(n.statusLabel)}*${target}${by}` } },
       {
         type: "context",
         elements: [{ type: "mrkdwn", text: `${link(n.url, `#${n.number}`)} \u2022 evento \`${escapeSlack(n.eventName)}\`` }]
       }
+    ]
+  };
+}
+function ageInDays(createdAt, now) {
+  return Math.floor((now - Date.parse(createdAt)) / 864e5);
+}
+function buildReminder(pulls, { repository, staleDays, now, limit = 20 }) {
+  if (pulls.length === 0) {
+    return {
+      text: escapeSlack(`Nenhum PR aguardando revis\xE3o em ${repository}.`),
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text: `:tada: Nenhum PR aguardando revis\xE3o em *${escapeSlack(repository)}*.` } }
+      ]
+    };
+  }
+  const plural = pulls.length === 1 ? "PR aguardando" : "PRs aguardando";
+  const header = `${pulls.length} ${plural} revis\xE3o h\xE1 ${staleDays} dia(s) ou mais em ${repository}`;
+  const lines = pulls.slice(0, limit).map((pr) => {
+    const days = ageInDays(pr.created_at, now);
+    const title = pr.title.length > 80 ? `${pr.title.slice(0, 79)}\u2026` : pr.title;
+    return `\u2022 ${link(pr.html_url, `#${pr.number} ${title}`)} de ${escapeSlack(pr.user?.login)}, aberto h\xE1 ${days} dia(s)`;
+  });
+  if (pulls.length > limit) lines.push(`\u2026e mais ${pulls.length - limit}.`);
+  return {
+    text: escapeSlack(header),
+    blocks: [
+      { type: "header", text: { type: "plain_text", text: "PRs aguardando revis\xE3o", emoji: true } },
+      { type: "section", text: { type: "mrkdwn", text: `:hourglass_flowing_sand: *${escapeSlack(header)}*` } },
+      { type: "section", text: { type: "mrkdwn", text: lines.join("\n") } }
     ]
   };
 }
@@ -31659,6 +31661,19 @@ async function findThreadTs({ client, channel, repository, number, oldest, maxPa
   }
   return found;
 }
+async function updateMessage({ client, channel, ts, message, metadata }) {
+  try {
+    await client.chat.update({
+      channel,
+      ts,
+      text: message.text,
+      blocks: message.blocks,
+      ...metadata ? { metadata } : {}
+    });
+  } catch (error2) {
+    throw new SlackError(errorCode(error2), error2);
+  }
+}
 async function postMessage({ client, channel, message, threadTs, metadata }) {
   try {
     const result = await client.chat.postMessage({
@@ -31673,6 +31688,118 @@ async function postMessage({ client, channel, message, threadTs, metadata }) {
   } catch (error2) {
     throw new SlackError(errorCode(error2), error2);
   }
+}
+
+// src/reminder.js
+function isStale(pr, reviews, { staleDays, includeDrafts, now }) {
+  if (pr.draft && !includeDrafts) return false;
+  const ageMs = now - Date.parse(pr.created_at);
+  if (ageMs < staleDays * 864e5) return false;
+  const author = pr.user?.login;
+  return !reviews.some((review) => review.user?.login && review.user.login !== author);
+}
+async function runReminder({ core, config, context: context3, listOpenPulls: listOpenPulls2, listReviews: listReviews2, createClient, now = Date.now() }) {
+  const { owner, repo } = context3.repo;
+  const repository = `${owner}/${repo}`;
+  const api = { ...config, owner, repo };
+  let pulls;
+  try {
+    const open2 = await listOpenPulls2(api);
+    pulls = [];
+    for (const pr of open2) {
+      const candidate = isStale(pr, [], { ...config, now });
+      if (!candidate) continue;
+      const reviews = await listReviews2({ ...api, number: pr.number });
+      if (isStale(pr, reviews, { ...config, now })) pulls.push(pr);
+    }
+  } catch (error2) {
+    core.setFailed(`N\xE3o foi poss\xEDvel listar os PRs abertos: ${error2.message}`);
+    return { outcome: "github-error" };
+  }
+  pulls.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  core.setOutput("stale-count", String(pulls.length));
+  core.info(`${pulls.length} PR(s) sem revis\xE3o h\xE1 ${config.staleDays} dia(s) ou mais.`);
+  for (const pr of pulls) core.info(`#${pr.number} ${pr.title} (${pr.user?.login}, criado em ${pr.created_at})`);
+  if (pulls.length === 0 && !config.reminderWhenEmpty) {
+    core.info("Nenhum PR parado e reminder-when-empty=false. Nada enviado.");
+    return { outcome: "nothing-stale" };
+  }
+  const message = buildReminder(pulls, { repository, staleDays: config.staleDays, now });
+  if (config.dryRun) {
+    core.info("dry-run=true: lembrete montado mas n\xE3o enviado.");
+    core.info(JSON.stringify(message, null, 2));
+    return { outcome: "dry-run", message };
+  }
+  if (!config.slackToken) {
+    core.setFailed('Lembrete n\xE3o enviado: input "slack-token" est\xE1 vazio.');
+    return { outcome: "missing-token" };
+  }
+  try {
+    const result = await postMessage({ client: createClient(config.slackToken), channel: config.slackChannelId, message });
+    core.setOutput("message-ts", result.ts);
+    core.setOutput("channel-id", result.channel);
+    core.info(`Lembrete enviado ao canal ${result.channel} (ts ${result.ts}).`);
+    return { outcome: "sent", result };
+  } catch (error2) {
+    const text = `Falha no envio do lembrete ao Slack: ${error2.message}`;
+    if (config.failOnError) core.setFailed(text);
+    else core.warning(text);
+    return { outcome: "slack-error", error: error2 };
+  }
+}
+
+// src/pull-request.js
+var STATUS_LABELS = Object.freeze({
+  opened: "Aberto",
+  reopened: "Reaberto",
+  ready_for_review: "Pronto para revis\xE3o",
+  review_requested: "Revis\xE3o solicitada",
+  closed: "Fechado sem merge",
+  merged: "Merge realizado",
+  approved: "Aprovado",
+  changes_requested: "Altera\xE7\xF5es solicitadas",
+  commented: "Revis\xE3o com coment\xE1rios",
+  manual: "Notifica\xE7\xE3o manual"
+});
+function resolveStatus(eventName, payload) {
+  const action = payload?.action;
+  if (eventName === "pull_request" || eventName === "pull_request_target") {
+    if (action === "closed") return payload.pull_request?.merged ? "merged" : "closed";
+    if (["opened", "reopened", "ready_for_review", "review_requested"].includes(action)) return action;
+    return void 0;
+  }
+  if (eventName === "pull_request_review") {
+    if (action !== "submitted") return void 0;
+    const state = String(payload.review?.state || "").toLowerCase();
+    if (["approved", "changes_requested", "commented"].includes(state)) return state;
+    return void 0;
+  }
+  if (eventName === "workflow_dispatch") return "manual";
+  return void 0;
+}
+function toNotification(pr, { status, eventName, actor, repository, review, requestedReviewer }) {
+  if (!pr) throw new Error("Pull request ausente no contexto do evento.");
+  return {
+    status,
+    statusLabel: STATUS_LABELS[status] || status,
+    eventName,
+    actor: actor || void 0,
+    repository: repository || pr.base?.repo?.full_name,
+    number: pr.number,
+    id: pr.id,
+    title: pr.title,
+    url: pr.html_url,
+    author: pr.user?.login,
+    authorUrl: pr.user?.html_url,
+    draft: Boolean(pr.draft),
+    createdAt: pr.created_at,
+    baseRef: pr.base?.ref,
+    headRef: pr.head?.ref,
+    isFork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),
+    reviewer: review?.user?.login,
+    reviewUrl: review?.html_url,
+    requestedReviewer: requestedReviewer?.login || requestedReviewer?.name || void 0
+  };
 }
 
 // src/run.js
@@ -31715,7 +31842,8 @@ async function run({ core, context: context3, fetchPullRequest: fetchPullRequest
     eventName,
     actor: context3.actor,
     repository: `${context3.repo.owner}/${context3.repo.repo}`,
-    review: payload.review
+    review: payload.review,
+    requestedReviewer: payload.requested_reviewer || payload.requested_team
   });
   if (notification.draft && !config.includeDrafts && status !== "manual") {
     core.info(`PR #${notification.number} \xE9 rascunho e include-drafts=false. Notifica\xE7\xE3o ignorada.`);
@@ -31772,6 +31900,20 @@ async function run({ core, context: context3, fetchPullRequest: fetchPullRequest
       message,
       metadata: config.thread ? threadMetadata(notification.repository, notification.number) : void 0
     });
+    if (threadTs && config.updateParent && !["manual", "commented"].includes(status)) {
+      try {
+        await updateMessage({
+          client,
+          channel,
+          ts: threadTs,
+          message,
+          metadata: threadMetadata(notification.repository, notification.number)
+        });
+        core.info(`Mensagem principal ${threadTs} atualizada para o status "${notification.statusLabel}".`);
+      } catch (error2) {
+        core.warning(`N\xE3o foi poss\xEDvel atualizar a mensagem principal: ${error2.message}`);
+      }
+    }
     core.setOutput("message-ts", result.ts);
     core.setOutput("channel-id", result.channel);
     core.setOutput("thread-ts", threadTs || result.ts);
@@ -31788,12 +31930,35 @@ async function run({ core, context: context3, fetchPullRequest: fetchPullRequest
 }
 
 // src/index.js
-async function fetchPullRequest({ githubToken, githubApiUrl, owner, repo, number }) {
-  if (!githubToken) throw new Error('Input "github-token" \xE9 necess\xE1rio para buscar o PR pela API.');
-  const octokit = getOctokit(githubToken, githubApiUrl ? { baseUrl: githubApiUrl } : {});
-  const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: number });
+function octokitFor({ githubToken, githubApiUrl }) {
+  if (!githubToken) throw new Error('Input "github-token" \xE9 necess\xE1rio para consultar a API do GitHub.');
+  return getOctokit(githubToken, githubApiUrl ? { baseUrl: githubApiUrl } : {});
+}
+async function fetchPullRequest({ owner, repo, number, ...cfg }) {
+  const { data } = await octokitFor(cfg).rest.pulls.get({ owner, repo, pull_number: number });
   return data;
 }
-run({ core: core_exports, context: context2, fetchPullRequest }).catch((error2) => {
+async function listOpenPulls({ owner, repo, ...cfg }) {
+  const octokit = octokitFor(cfg);
+  return octokit.paginate(octokit.rest.pulls.list, { owner, repo, state: "open", per_page: 100 });
+}
+async function listReviews({ owner, repo, number, ...cfg }) {
+  const octokit = octokitFor(cfg);
+  return octokit.paginate(octokit.rest.pulls.listReviews, { owner, repo, pull_number: number, per_page: 100 });
+}
+async function main() {
+  let mode = "notify";
+  try {
+    mode = readConfig((name) => getInput(name)).mode;
+  } catch {
+  }
+  if (mode === "stale-reminder") {
+    const config = readConfig((name) => getInput(name));
+    if (config.slackToken) setSecret(config.slackToken);
+    return runReminder({ core: core_exports, config, context: context2, listOpenPulls, listReviews, createClient: createSlackClient });
+  }
+  return run({ core: core_exports, context: context2, fetchPullRequest });
+}
+main().catch((error2) => {
   setFailed(`Erro inesperado: ${error2?.message || error2}`);
 });

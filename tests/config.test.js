@@ -47,3 +47,18 @@ test('thread ligado por padrão e pode ser desligado', () => {
   assert.equal(readConfig(from(base)).thread, true);
   assert.equal(readConfig(from({ ...base, thread: 'false' })).thread, false);
 });
+
+test('modo, update-parent, stale-days e reminder-when-empty', () => {
+  const cfg = readConfig(from(base));
+  assert.equal(cfg.mode, 'notify');
+  assert.equal(cfg.updateParent, true);
+  assert.equal(cfg.staleDays, 2);
+  assert.equal(cfg.reminderWhenEmpty, false);
+  assert.equal(readConfig(from({ ...base, mode: 'stale-reminder', 'stale-days': '0' })).staleDays, 0);
+  assert.throws(() => readConfig(from({ ...base, mode: 'outro' })), /mode/);
+  assert.throws(() => readConfig(from({ ...base, 'stale-days': '-1' })), /stale-days/);
+});
+
+test('review_requested faz parte do padrão de notify-on', () => {
+  assert.ok(readConfig(from(base)).notifyOn.includes('review_requested'));
+});

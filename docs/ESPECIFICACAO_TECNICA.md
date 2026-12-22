@@ -7,7 +7,7 @@
 | Tech stack declarada | GitHub (GitHub Actions) |
 | Biblioteca declarada | Slack API |
 | Documento-fonte | PDF "PROJETO 12" (6 páginas) |
-| Versão deste documento | 1.2 (todas as decisões da seção 15 registradas) |
+| Versão deste documento | 1.3 (evoluções da v1.2.0: revisão solicitada, atualização da mensagem principal e lembrete de PRs parados) |
 
 > Convenção: tudo que **não** pode ser afirmado a partir do PDF está marcado como
 > `PENDÊNCIA / DECISÃO NECESSÁRIA` e detalhado na seção [15. Decisões necessárias](#15-decisões-necessárias).
@@ -249,6 +249,30 @@ Formato: **Objetivo → Entrada → Processamento → Saída → Regras → Vali
 - **Permissões:** escopos `chat:write` + `channels:history` (+ `groups:history` se o canal for privado).
 - **Critérios de aceite:** abrir, aprovar e fazer merge de um PR resulta em 1 mensagem no canal e 2 respostas na thread; com `thread: false`, 3 mensagens avulsas.
 
+#### F12. Revisão solicitada (v1.2.0)
+
+- **Objetivo:** avisar quando alguém é marcado como revisor, o aviso mais usado no dia a dia de equipes.
+- **Entrada:** `pull_request.review_requested`, com `requested_reviewer` (pessoa) ou `requested_team` (time).
+- **Saída:** status `review_requested` ("Revisão solicitada"), com o campo "Revisão solicitada a" na mensagem principal e "Revisão solicitada a X por Y" na resposta da thread.
+- **Critérios de aceite:** pedir revisão a uma pessoa ou a um time gera a notificação com o nome correto; o status pode ser desligado via `notify-on`.
+
+#### F13. Mensagem principal com status atual (v1.2.0)
+
+- **Objetivo:** ver o estado de cada PR no canal sem abrir as threads.
+- **Processamento:** depois de responder na thread, `chat.update` reescreve a mensagem principal com o layout completo e o status do evento atual, preservando os metadados.
+- **Regras:** não atualiza em disparo manual (`manual`) nem em review só com comentário (`commented`), que não mudam o estado do PR. Input `update-parent` (padrão `true`).
+- **Degradação:** falha no `chat.update` vira aviso; a resposta na thread já foi enviada.
+- **Critérios de aceite:** após o merge, a mensagem principal mostra "Merge realizado".
+
+#### F14. Lembrete de PRs parados (v1.2.0)
+
+- **Objetivo:** evitar PRs esquecidos.
+- **Entrada:** `mode: stale-reminder`, `stale-days` (padrão 2), `include-drafts`, `reminder-when-empty`.
+- **Processamento:** listar PRs abertos (`GET /pulls?state=open`); para os que têm idade ≥ `stale-days` e não são rascunho, consultar revisões (`GET /pulls/{n}/reviews`); é "parado" quem não tem revisão de ninguém além do autor. Ordenar do mais antigo para o mais novo e publicar até 20 itens.
+- **Saída:** mensagem avulsa no canal (fora de threads) e output `stale-count`.
+- **Agendamento:** workflow `stale-reminder.yml`, dias úteis às 12:00 UTC (09:00 em Brasília), com disparo manual.
+- **Critérios de aceite:** PR aberto há 3 dias sem revisão aparece; PR com revisão de outra pessoa não aparece; sem PRs parados, nada é enviado por padrão.
+
 ### 2.3 Casos de uso
 
 | UC | Ator | Descrição | Fluxo principal | Fluxos alternativos / exceções |
@@ -418,8 +442,12 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | `github-api-url` | Não | `${{ github.api_url }}` | – | GitHub Enterprise Server. |
 | `title` | Não | `Atualização de Pull Request` | – | Cabeçalho da mensagem. |
 | `notify-on` | Não | todos exceto `commented` | valores da lista | Filtro de status. |
+| `mode` | Não | `notify` | `notify` ou `stale-reminder` | Tipo de execução (F14). |
 | `include-drafts` | Não | `false` | booleano | Notificar rascunhos. |
 | `thread` | Não | `true` | booleano | Agrupar eventos do PR numa thread (D-10). |
+| `update-parent` | Não | `true` | booleano | Atualizar a mensagem principal com o status atual (F13). |
+| `stale-days` | Não | `2` | inteiro ≥ 0 | Idade mínima no lembrete (F14). |
+| `reminder-when-empty` | Não | `false` | booleano | Enviar lembrete mesmo sem PR parado (F14). |
 | `pr-number` | Condicional | – | inteiro > 0 | Obrigatório em `workflow_dispatch`. |
 | `dry-run` | Não | `false` | booleano | Só registra (Nível 1). |
 | `fail-on-error` | Não | `true` | booleano | Falhar o job em erro de envio. |
@@ -432,6 +460,7 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | `message-ts` | ID (`ts`) da mensagem no Slack. |
 | `channel-id` | Canal onde a mensagem foi publicada. |
 | `thread-ts` | `ts` da mensagem principal (thread) do PR. |
+| `stale-count` | Quantidade de PRs parados (modo `stale-reminder`). |
 
 ### 5.3 Resultados da execução
 
@@ -458,6 +487,22 @@ Não há API HTTP própria. A "API" do sistema é o **contrato da Action**, e el
 | Autenticação | `Authorization: Bearer {github-token}`; permissão `pull-requests: read` |
 | Resposta | 200 com objeto PR |
 | Erros | 401/403 (token/permissão), 404 (PR inexistente ou repositório privado sem acesso), 5xx |
+
+**GitHub REST: listar PRs abertos e revisões** (lembrete, F14)
+
+| Item | Valor |
+| --- | --- |
+| Rotas | `GET /repos/{owner}/{repo}/pulls?state=open` e `GET /repos/{owner}/{repo}/pulls/{n}/reviews` (paginadas) |
+| Autenticação | `github-token` com `pull-requests: read` |
+
+**Slack Web API: `chat.update`** (status atual na mensagem principal, F13)
+
+| Item | Valor |
+| --- | --- |
+| Método / rota | `POST https://slack.com/api/chat.update` |
+| Autenticação | `Bearer xoxb-…`, escopo `chat:write` |
+| Body | `{ channel, ts, text, blocks, metadata }` |
+| Erros | `message_not_found`, `cant_update_message` (viram aviso) |
 
 **Slack Web API: `conversations.history`** (busca da thread, D-10)
 
@@ -793,6 +838,9 @@ Formato pronto para Jira / Linear / GitHub Issues. IDs estáveis para referênci
 
 - ~~US-7.1 Thread por PR (**D-10**)~~: **implementado** na v1.1.0 (F11).
 - US-7.2 Template de mensagem customizável e idioma (**D-11**).
+- ~~US-7.6 Aviso de revisão solicitada~~: **implementado** na v1.2.0 (F12).
+- ~~US-7.7 Status atual na mensagem principal~~: **implementado** na v1.2.0 (F13).
+- ~~US-7.8 Lembrete diário de PRs parados~~: **implementado** na v1.2.0 (F14).
 - US-7.3 Roteamento de canal por evento/branch (**D-13**).
 - US-7.4 Menção a usuários do Slack (mapa GitHub → Slack) (**D-11**).
 - US-7.5 Suporte a Incoming Webhook (**D-07**).
@@ -815,7 +863,10 @@ Formato pronto para Jira / Linear / GitHub Issues. IDs estáveis para referênci
 | CI + verificação de `dist/` | Importante | Garante que o que é consumido corresponde ao código. |
 | Publicação no Marketplace | Pode entrar depois | Não pedido; depende de D-12. |
 | Thread por PR | **Essencial** (decidido em D-10) | Implementado na v1.1.0 sem banco, via metadados do Slack. |
-| Edição da mensagem principal a cada status | Melhoria futura | Opção (c) de D-10, não escolhida. |
+| Status atual na mensagem principal | Importante (v1.2.0) | Complementa a thread (F13). |
+| Revisão solicitada | Importante (v1.2.0) | F12. |
+| Lembrete de PRs parados | Importante (v1.2.0) | F14. |
+| CodeQL, release automático, README em inglês, CHANGELOG | Importante (v1.2.0) | Qualidade e apresentação do projeto. |
 | Template e idioma customizáveis, menções | Melhoria futura, depende de decisão | D-11. |
 | Roteamento por canal | Melhoria futura, depende de decisão | D-13. |
 | Webhook em vez de bot token | Depende de decisão | D-07. |
@@ -837,7 +888,8 @@ HUB/
 │   ├── config.js                   # Leitura e validação de inputs
 │   ├── pull-request.js             # Status de negócio e normalização do PR
 │   ├── message.js                  # Block Kit, fallback e escape
-│   └── slack.js                    # Cliente Slack e tradução de erros
+│   ├── slack.js                    # Cliente Slack e tradução de erros
+│   └── reminder.js                 # Lembrete de PRs parados (modo stale-reminder)
 ├── tests/
 │   ├── fixtures/                   # Payloads reais simplificados de eventos
 │   ├── helpers.js                  # Fakes de core/contexto
@@ -852,14 +904,19 @@ HUB/
 ├── .github/
 │   ├── workflows/
 │   │   ├── notify-slack.yml        # Uso da Action no próprio repositório
-│   │   └── ci.yml                  # Lint, testes, build, self-test
+│   │   ├── stale-reminder.yml      # Lembrete agendado de PRs parados
+│   │   ├── ci.yml                  # Lint, testes, build, self-test
+│   │   ├── codeql.yml              # Análise de segurança
+│   │   └── release.yml             # Release automático a partir de tags
 │   └── dependabot.yml
 ├── eslint.config.js
 ├── package.json / package-lock.json
 ├── .env.example                    # Variáveis para execução local
 ├── .gitignore
+├── CHANGELOG.md                    # Histórico de versões (fonte das notas de release)
 ├── LICENSE
-└── README.md
+├── README.md                       # Documentação em português
+└── README.en.md                    # Documentação em inglês
 ```
 
 Não há `frontend/`, `backend/`, `database/`, `infrastructure/` nem `docker-compose.yml` porque a arquitetura não tem esses componentes (seção 3).
@@ -1117,8 +1174,9 @@ Cada item traz: **dúvida → por que importa → opções → impacto → recom
 - Nível 2: `chat.postMessage` com Block Kit, escape, retry e erros traduzidos; eventos de cada PR agrupados numa thread.
 - Nível 3: inputs `slack-token`, `slack-channel-id`, `github-token`, `github-api-url`, `title`, `notify-on`, `include-drafts`, `thread`, `pr-number`, `dry-run`, `fail-on-error`; outputs `status`, `message-ts`, `channel-id`, `thread-ts`.
 - Disparo manual por `workflow_dispatch` com `pr_number`.
+- v1.2.0: aviso de revisão solicitada, status atual na mensagem principal e lembrete diário de PRs parados (`mode: stale-reminder`).
 - PRs de fork tratados com aviso.
-- CI com lint, testes (cobertura > 90%), build, verificação do `dist/` e self-test.
+- CI com lint, testes (cobertura > 90%), build, verificação do `dist/` e self-test; CodeQL; release automático a partir de tags com notas do CHANGELOG.
 
 **Fora do MVP:** edição da mensagem principal, templates, menções, roteamento de canais, webhook, provedores fora do GitHub. A Action está publicada no GitHub Marketplace como "Slack PR Notify" (v1.1.0).
 

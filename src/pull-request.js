@@ -6,6 +6,7 @@ export const STATUS_LABELS = Object.freeze({
   opened: 'Aberto',
   reopened: 'Reaberto',
   ready_for_review: 'Pronto para revisão',
+  review_requested: 'Revisão solicitada',
   closed: 'Fechado sem merge',
   merged: 'Merge realizado',
   approved: 'Aprovado',
@@ -26,7 +27,7 @@ export function resolveStatus(eventName, payload) {
 
   if (eventName === 'pull_request' || eventName === 'pull_request_target') {
     if (action === 'closed') return payload.pull_request?.merged ? 'merged' : 'closed';
-    if (['opened', 'reopened', 'ready_for_review'].includes(action)) return action;
+    if (['opened', 'reopened', 'ready_for_review', 'review_requested'].includes(action)) return action;
     return undefined;
   }
 
@@ -44,9 +45,9 @@ export function resolveStatus(eventName, payload) {
 
 /**
  * @param {object} pr       objeto pull_request do payload ou da API REST
- * @param {object} extras   { status, eventName, actor, repository, review }
+ * @param {object} extras   { status, eventName, actor, repository, review, requestedReviewer }
  */
-export function toNotification(pr, { status, eventName, actor, repository, review }) {
+export function toNotification(pr, { status, eventName, actor, repository, review, requestedReviewer }) {
   if (!pr) throw new Error('Pull request ausente no contexto do evento.');
 
   return {
@@ -68,5 +69,6 @@ export function toNotification(pr, { status, eventName, actor, repository, revie
     isFork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),
     reviewer: review?.user?.login,
     reviewUrl: review?.html_url,
+    requestedReviewer: requestedReviewer?.login || requestedReviewer?.name || undefined,
   };
 }

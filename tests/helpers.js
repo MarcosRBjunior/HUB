@@ -36,14 +36,19 @@ export function context(eventName, payload) {
 }
 
 /** Cliente do Slack falso: registra chamadas e devolve respostas configuráveis. */
-export function fakeSlack({ history = [], historyError, postError, pages } = {}) {
-  const calls = { posts: [], history: [] };
+export function fakeSlack({ history = [], historyError, postError, updateError, pages } = {}) {
+  const calls = { posts: [], history: [], updates: [] };
   const client = {
     chat: {
       postMessage: async (args) => {
         calls.posts.push(args);
         if (postError) throw postError;
         return { ok: true, ts: `1700000000.000${calls.posts.length}`, channel: args.channel };
+      },
+      update: async (args) => {
+        calls.updates.push(args);
+        if (updateError) throw updateError;
+        return { ok: true, ts: args.ts, channel: args.channel };
       },
     },
     conversations: {
