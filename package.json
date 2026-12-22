@@ -1,6 +1,6 @@
 {
   "name": "slack-pr-notify-action",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "GitHub Action customizável que notifica um canal do Slack sobre eventos de pull requests.",
   "type": "module",
   "private": true,
