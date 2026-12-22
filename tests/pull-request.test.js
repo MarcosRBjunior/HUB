@@ -49,3 +49,16 @@ test('detecta PR vindo de fork', () => {
 test('falha quando não há PR', () => {
   assert.throws(() => toNotification(undefined, { status: 'opened' }), /ausente/);
 });
+
+test('revisão solicitada vira status próprio com o revisor pedido', () => {
+  const payload = loadFixture('pull_request.review_requested.json');
+  assert.equal(resolveStatus('pull_request', payload), 'review_requested');
+  const n = toNotification(payload.pull_request, { status: 'review_requested', requestedReviewer: payload.requested_reviewer });
+  assert.equal(n.requestedReviewer, 'revisora');
+  assert.equal(n.statusLabel, 'Revisão solicitada');
+});
+
+test('revisão solicitada a um time usa o nome do time', () => {
+  const pr = loadFixture('pull_request.opened.json').pull_request;
+  assert.equal(toNotification(pr, { status: 'review_requested', requestedReviewer: { name: 'backend' } }).requestedReviewer, 'backend');
+});

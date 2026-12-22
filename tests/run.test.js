@@ -140,3 +140,47 @@ test('configuração inválida falha antes de qualquer envio', async () => {
   const result = await run({ core, context: context('pull_request', {}), fetchPullRequest: noFetch, createClient: noSlack });
   assert.equal(result.outcome, 'invalid-config');
 });
+
+test('evento seguinte atualiza a mensagem principal com o status atual', async () => {
+  const slack = fakeSlack({ history: [parentOf42] });
+  const payload = loadFixture('pull_request.opened.json');
+  payload.action = 'closed';
+  payload.pull_request.merged = true;
+  await exec({ payload, slack });
+  assert.equal(slack.calls.updates.length, 1);
+  const update = slack.calls.updates[0];
+  assert.equal(update.ts, '1699999999.0001');
+  assert.match(update.text, /Merge realizado/);
+  assert.deepEqual(update.metadata.event_payload, { repository: 'octo-org/octo-repo', pr_number: 42 });
+});
+
+test('update-parent=false e disparo manual não alteram a mensagem principal', async () => {
+  const off = fakeSlack({ history: [parentOf42] });
+  await exec({ coreInputs: { ...inputs, 'update-parent': 'false' }, slack: off });
+  assert.equal(off.calls.updates.length, 0);
+
+  const manual = fakeSlack({ history: [parentOf42] });
+  await exec({
+    coreInputs: { ...inputs, 'pr-number': '42', 'github-token': 'ghs_x' },
+    eventName: 'workflow_dispatch',
+    payload: {},
+    fetchPullRequest: async () => loadFixture('pull_request.opened.json').pull_request,
+    slack: manual,
+  });
+  assert.equal(manual.calls.posts[0].thread_ts, '1699999999.0001');
+  assert.equal(manual.calls.updates.length, 0);
+});
+
+test('falha ao atualizar a mensagem principal vira aviso', async () => {
+  const slack = fakeSlack({ history: [parentOf42], updateError: slackApiError('cant_update_message') });
+  const { result, core } = await exec({ slack });
+  assert.equal(result.outcome, 'sent');
+  assert.equal(core.state.failed, undefined);
+  assert.match(core.state.warnings[0], /mensagem principal/);
+});
+
+test('revisão solicitada responde na thread citando o revisor', async () => {
+  const slack = fakeSlack({ history: [parentOf42] });
+  await exec({ payload: loadFixture('pull_request.review_requested.json'), slack });
+  assert.match(JSON.stringify(slack.calls.posts[0].blocks), /Revisão solicitada\* a revisora/);
+});

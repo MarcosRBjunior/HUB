@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMessage, buildReply, escapeSlack } from '../src/message.js';
+import { buildMessage, buildReminder, buildReply, escapeSlack } from '../src/message.js';
 import { toNotification } from '../src/pull-request.js';
 import { loadFixture } from './helpers.js';
 
@@ -45,4 +45,30 @@ test('resposta de thread é compacta e mostra status e revisor', () => {
 test('resposta de thread usa o ator quando não há revisor', () => {
   const { blocks } = buildReply({ ...notification(), status: 'merged', statusLabel: 'Merge realizado' });
   assert.match(blocks[0].text.text, /por octocat/);
+});
+
+test('mensagem e resposta mostram a quem a revisão foi solicitada', () => {
+  const n = { ...notification(), status: 'review_requested', statusLabel: 'Revisão solicitada', requestedReviewer: 'revisora' };
+  assert.match(JSON.stringify(buildMessage(n, { title: 't' }).blocks), /Revisão solicitada a:\*\\nrevisora/);
+  assert.match(buildReply(n).blocks[0].text.text, /\*Revisão solicitada\* a revisora por octocat/);
+});
+
+test('lembrete lista PRs com idade, autor e link', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const pulls = [
+    { number: 7, title: 'Corrige <bug>', html_url: 'https://x/7', user: { login: 'ana' }, created_at: '2026-12-15T12:00:00Z' },
+  ];
+  const { text, blocks } = buildReminder(pulls, { repository: 'o/r', staleDays: 2, now });
+  assert.match(text, /1 PR aguardando revisão há 2 dia\(s\) ou mais em o\/r/);
+  assert.match(blocks[2].text.text, /<https:\/\/x\/7\|#7 Corrige &lt;bug&gt;> de ana, aberto há 5 dia\(s\)/);
+});
+
+test('lembrete corta a lista e avisa quantos ficaram de fora', () => {
+  const now = Date.now();
+  const pulls = Array.from({ length: 3 }, (_, i) => ({ number: i, title: 't', html_url: 'u', user: { login: 'a' }, created_at: new Date(now).toISOString() }));
+  assert.match(buildReminder(pulls, { repository: 'o/r', staleDays: 0, now, limit: 2 }).blocks[2].text.text, /e mais 1/);
+});
+
+test('lembrete vazio informa que não há PRs', () => {
+  assert.match(buildReminder([], { repository: 'o/r', staleDays: 2, now: Date.now() }).text, /Nenhum PR/);
 });

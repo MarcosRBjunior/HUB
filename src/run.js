@@ -1,7 +1,7 @@
 import { readConfig } from './config.js';
 import { resolveStatus, toNotification } from './pull-request.js';
 import { buildMessage, buildReply } from './message.js';
-import { createSlackClient, findThreadTs, postMessage, threadMetadata } from './slack.js';
+import { createSlackClient, findThreadTs, postMessage, threadMetadata, updateMessage } from './slack.js';
 
 /**
  * Orquestra a execução. Todas as dependências externas são injetadas
@@ -59,6 +59,7 @@ export async function run({ core, context, fetchPullRequest, createClient = crea
     actor: context.actor,
     repository: `${context.repo.owner}/${context.repo.repo}`,
     review: payload.review,
+    requestedReviewer: payload.requested_reviewer || payload.requested_team,
   });
 
   if (notification.draft && !config.includeDrafts && status !== 'manual') {
@@ -133,6 +134,21 @@ export async function run({ core, context, fetchPullRequest, createClient = crea
           message,
           metadata: config.thread ? threadMetadata(notification.repository, notification.number) : undefined,
         });
+    if (threadTs && config.updateParent && !['manual', 'commented'].includes(status)) {
+      try {
+        await updateMessage({
+          client,
+          channel,
+          ts: threadTs,
+          message,
+          metadata: threadMetadata(notification.repository, notification.number),
+        });
+        core.info(`Mensagem principal ${threadTs} atualizada para o status "${notification.statusLabel}".`);
+      } catch (error) {
+        core.warning(`Não foi possível atualizar a mensagem principal: ${error.message}`);
+      }
+    }
+
     core.setOutput('message-ts', result.ts);
     core.setOutput('channel-id', result.channel);
     core.setOutput('thread-ts', threadTs || result.ts);
